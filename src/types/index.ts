@@ -800,13 +800,36 @@ export interface PartRepairStockItem {
   partName: string;
   stageName?: string;
   readyToUseQty: number; // ชิ้นส่วนที่ซ่อมเสร็จผ่าน QC แล้ว พร้อมเบิกไปใช้งาน
+  readyForQcQty?: number; // ชิ้นส่วนที่เจียรเสร็จแล้ว รอตรวจ QC
   inProcessQty?: number; // กำลังเจียรซ่อมบนแท่นเครื่อง
   awaitingRepairQty: number; // ชิ้นส่วนชำรุด/สึกหรอที่รอส่งซ่อม/รอคิวเจียร
-  totalCirculationQty: number; // รวมสต็อกหมุนเวียนงานซ่อม (ready + inProcess + awaiting)
+  scrappedQty?: number; // ชิ้นส่วนที่ถูกคัดทิ้ง/ยกเลิก (Scrap)
+  totalCirculationQty: number; // รวมสต็อกหมุนเวียนงานซ่อม (ready + readyForQc + inProcess + awaiting)
   safetyStockTarget: number; // เกณฑ์จำนวนพร้อมเบิกขั้นต่ำที่ควรมีสำรอง
   lineAllocations: Record<string, number>; // จำนวนพร้อมเบิกแยกตามไลน์ E1-E5
+  manualReadyDelta?: number; // ส่วนต่างปรับมือ (+/-) สำหรับยอดพร้อมเบิกใช้งาน
+  manualAwaitingDelta?: number; // ส่วนต่างปรับมือ (+/-) สำหรับยอดรอส่งซ่อม
+  manualLineDeltas?: Record<string, number>; // ส่วนต่างปรับมือแยกตามไลน์ E1-E5
   notes?: string;
   updatedAt?: string;
+}
+
+export interface RepairStockIssueRecord {
+  id: string;
+  partCode: string;
+  partName: string;
+  stageName?: string;
+  lineId: ProductionLineId;
+  quantity: number;
+  originalQuantity: number;
+  requestedBy: string;
+  dieCode?: string;
+  note?: string;
+  status: 'ACTIVE' | 'REVERSED';
+  issuedAt: string;
+  updatedAt?: string;
+  reversedAt?: string;
+  reversalReason?: string;
 }
 
 export type AuditActionType =

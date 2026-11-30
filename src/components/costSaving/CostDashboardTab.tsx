@@ -33,7 +33,8 @@ import {
   ProductionLineId,
   RegrindingRecord,
   PartMaster,
-  PartRepairStockItem
+  PartRepairStockItem,
+  RepairStockIssueRecord
 } from '../../types';
 import { RegrindWorkTicket } from '../../types/regrind';
 import {
@@ -46,6 +47,7 @@ import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { resolveUnifiedStatusKey, CanonicalStatusKey } from '../../utils/statusHelper';
 import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
+import { buildRepairStockRows } from '../../utils/repairStockSync';
 import { exportManagementReportPDF } from '../../utils/managementReportPdf';
 import { useLanguage } from '../../i18n';
 
@@ -264,6 +266,9 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   const [storedRepairStocks, setStoredRepairStocks] = useState<Record<string, PartRepairStockItem>>(() =>
     storageService.getPartRepairStocks()
   );
+  const [repairStockIssues, setRepairStockIssues] = useState<RepairStockIssueRecord[]>(() =>
+    storageService.getRepairStockIssues()
+  );
   const [lineConfigs, setLineConfigs] = useState(() => storageService.getLineConfigs());
 
   const refreshLiveData = () => {
@@ -271,6 +276,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     setRegrindRecords(storageService.getRegrindRecords());
     setPartMasters(storageService.getPartMasters());
     setStoredRepairStocks(storageService.getPartRepairStocks());
+    setRepairStockIssues(storageService.getRepairStockIssues());
     setLineConfigs(storageService.getLineConfigs());
     setLastRefreshTime(
       new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -278,8 +284,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   };
 
   useEffect(() => {
+    regrindService.syncAllQueueTicketsToMasterLogs();
     refreshLiveData();
-    const unsub1 = regrindService.subscribe(refreshLiveData);
+    const unsub1 = regrindService.subscribe(() => {
+      regrindService.syncAllQueueTicketsToMasterLogs();
+      refreshLiveData();
+    });
     const unsub2 = storageService.subscribe(refreshLiveData);
     return () => {
       unsub1();
@@ -407,54 +417,24 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   // 2. STOCK PART REPAIR LIVE POOL (MATCHES STOCK MATRIX 1:1)
   // -------------------------------------------------------------
   const stockPoolSummary = useMemo(() => {
-    const ticketsByPart: Record<string, { inProcess: number; pending: number }> = {};
-    allTickets.forEach(ticket => {
-      const nameKey = (ticket.partName || '').trim().toUpperCase();
-      const codeKey = (ticket.partCode || '').trim().toUpperCase();
-      const qty = Math.max(1, Number(ticket.quantity) || 1);
-      [nameKey, codeKey].filter(Boolean).forEach(k => {
-        if (!ticketsByPart[k]) ticketsByPart[k] = { inProcess: 0, pending: 0 };
-        if (ticket.status === 'IN_PROCESS') ticketsByPart[k].inProcess += qty;
-        else if (ticket.status === 'PENDING') ticketsByPart[k].pending += qty;
-      });
-    });
-
-    let readyToUseTotal = 0;
-    let inProcessTotal = 0;
-    let awaitingTotal = 0;
-    let lowStockCount = 0;
-
-    partMasters.forEach(pm => {
-      const pCode = pm.partCode;
-      const cleanCode = pCode.trim().toUpperCase();
-      const cleanName = pm.partName.trim().toUpperCase();
-      const stored = storedRepairStocks[pCode] || storedRepairStocks[cleanCode];
-      const liveQueue = ticketsByPart[cleanCode] || ticketsByPart[cleanName] || { inProcess: 0, pending: 0 };
-
-      let installedTotal = 0;
-      lineConfigs.forEach(lc => {
-        installedTotal += lc.installedPartQuantities?.[pCode] || 0;
-      });
-
-      const defaultSafetyTarget = installedTotal > 0 ? Math.max(10, Math.round(installedTotal * 0.15)) : 10;
-      const readyQty = stored?.readyToUseQty ?? 0;
-      const inProcQty = liveQueue.inProcess;
-      const awaitQty = stored ? stored.awaitingRepairQty ?? liveQueue.pending : liveQueue.pending;
-      const safetyTarget = stored ? stored.safetyStockTarget ?? defaultSafetyTarget : defaultSafetyTarget;
-
-      readyToUseTotal += readyQty;
-      inProcessTotal += inProcQty;
-      awaitingTotal += awaitQty;
-      if (readyQty < safetyTarget) lowStockCount += 1;
+    const summary = buildRepairStockRows({
+      partMasters,
+      queueTickets: allTickets,
+      storedRepairStocks,
+      lines: lineConfigs,
+      issueRecords: repairStockIssues
     });
 
     return {
-      readyToUseTotal,
-      inProcessTotal,
-      awaitingTotal,
-      lowStockCount
+      readyToUseTotal: summary.totalReady,
+      issuedTotal: summary.totalIssued,
+      readyForQcTotal: summary.totalReadyForQc,
+      inProcessTotal: summary.totalInProcess,
+      awaitingTotal: summary.totalAwaiting,
+      scrapTotal: summary.totalScrap,
+      lowStockCount: summary.lowBufferCount
     };
-  }, [partMasters, storedRepairStocks, allTickets, lineConfigs]);
+  }, [partMasters, storedRepairStocks, allTickets, lineConfigs, repairStockIssues]);
 
   // -------------------------------------------------------------
   // 3. FILTERED REPAIR HISTORY RECORDS (BY PERIOD & LINE)
@@ -1087,9 +1067,18 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
           <div className="grid grid-cols-4 gap-1.5">
             <div className="bg-[#080c15] border border-emerald-500/30 rounded-lg px-2 py-1.5">
-              <div className="text-[10px] text-slate-400 truncate">{isEn ? 'Ready to Issue' : 'พร้อมเบิก'}</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-emerald-300 leading-tight mt-0.5">
-                {stockPoolSummary.readyToUseTotal.toLocaleString()}
+              <div className="text-[10px] text-slate-400 truncate">
+                {isEn ? 'Ready to Issue' : 'พร้อมเบิก'}
+              </div>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-sm font-bold font-mono tabular-nums text-emerald-300 leading-tight">
+                  {stockPoolSummary.readyToUseTotal.toLocaleString()}
+                </span>
+                {stockPoolSummary.issuedTotal > 0 && (
+                  <span className="text-[9px] font-mono tabular-nums text-amber-300/80 truncate">
+                    {isEn ? `· Iss ${stockPoolSummary.issuedTotal}` : `· เบิก ${stockPoolSummary.issuedTotal}`}
+                  </span>
+                )}
               </div>
             </div>
             <div className="bg-[#080c15] border border-purple-500/30 rounded-lg px-2 py-1.5">

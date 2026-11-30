@@ -731,13 +731,19 @@ class RegrindService {
     }
   }
 
-  // Reconcile every ticket in the queue into Master Logs in a single batched write (only notifying if changed)
+  // Reconcile every ticket in the queue 1:1 with Master Logs (pruning deleted/orphaned records)
   public syncAllQueueTicketsToMasterLogs(ticketsInput?: RegrindWorkTicket[]): void {
     try {
       const tickets = ticketsInput || this.getQueueTickets();
-      if (!tickets || tickets.length === 0) return;
-
       const existingRecords = storageService.getRegrindRecords();
+
+      if (!tickets || tickets.length === 0) {
+        if (existingRecords.length > 0) {
+          storageService.saveRegrindRecords([]);
+        }
+        return;
+      }
+
       const ticketByJobCode = new Map<string, RegrindWorkTicket>();
       const ticketById = new Map<string, RegrindWorkTicket>();
       tickets.forEach(t => {
@@ -751,32 +757,32 @@ class RegrindService {
       const lineConfigs = storageService.getLineConfigs();
       const exchangeRate = storageService.getUsdExchangeRate();
 
-      // Deduplicate existing records strictly by canonical key (jobCode || workOrder || id)
-      const dedupedMap = new Map<string, any>();
+      // Index existing records strictly for tickets that still exist in the live Queue
+      const existingByCanonicalKey = new Map<string, any>();
       existingRecords.forEach(r => {
         const matchedTicket =
           (r.jobCode ? ticketByJobCode.get(r.jobCode) : undefined) ||
           (r.workOrder ? ticketByJobCode.get(r.workOrder) : undefined) ||
           (r.id ? ticketById.get(r.id) : undefined);
 
-        const canonicalKey = matchedTicket
-          ? (matchedTicket.jobCode || matchedTicket.id)
-          : (r.jobCode || r.workOrder || r.id);
+        if (!matchedTicket) return; // Prune orphaned records that were deleted from Queue
 
+        const canonicalKey = matchedTicket.jobCode || matchedTicket.id;
         if (!canonicalKey) return;
-        const prev = dedupedMap.get(canonicalKey);
+        const prev = existingByCanonicalKey.get(canonicalKey);
         if (!prev) {
-          dedupedMap.set(canonicalKey, r);
+          existingByCanonicalKey.set(canonicalKey, r);
         } else {
           const prevTs = new Date(prev.timestamp || prev.completedDate || 0).getTime() || 0;
           const curTs = new Date(r.timestamp || r.completedDate || 0).getTime() || 0;
           if (curTs >= prevTs) {
-            dedupedMap.set(canonicalKey, r);
+            existingByCanonicalKey.set(canonicalKey, r);
           }
         }
       });
 
-      // Merge every live Queue Ticket 1:1 into canonical map
+      // Build 1:1 canonical records strictly from live Queue tickets
+      const dedupedMap = new Map<string, any>();
       tickets.forEach(ticket => {
         const canonicalKey = ticket.jobCode || ticket.id;
         if (!canonicalKey) return;
@@ -788,7 +794,7 @@ class RegrindService {
           lineConfigs,
           exchangeRate
         );
-        const cur = dedupedMap.get(canonicalKey);
+        const cur = existingByCanonicalKey.get(canonicalKey);
         const merged: any = cur ? { ...cur, ...payload } : { ...payload };
         if (payload.completedDate === undefined) {
           delete merged.completedDate;
@@ -881,7 +887,7 @@ class RegrindService {
     };
   }
 
-  // Delete a Queue Ticket
+  // Delete a Queue Ticket (Strictly synced 1:1 with Master Logs & Repair Stock across all statuses)
   public deleteQueueTicket(ticketId: string): { success: boolean; message: string } {
     const isEn = this.isEnglishMode();
     const tickets = this.getQueueTickets();
@@ -896,23 +902,28 @@ class RegrindService {
       t.queueOrder = i + 1;
     });
     const inactive = remaining.filter(t => t.status !== 'PENDING' && t.status !== 'IN_PROCESS' && t.status !== 'PAUSED');
-    this.saveQueueTickets([...active, ...inactive]);
+    const finalTickets = [...active, ...inactive];
+    this.saveQueueTickets(finalTickets);
 
-    // Remove matching Master Log entry only if deleted before grinding started (preserve completed/ready/scrap/in-process audit logs)
-    const isUnstartedBeforeGrind =
-      target.status === 'PENDING' || target.status === 'POSTPONED' || target.status === 'PAUSED';
-    if (isUnstartedBeforeGrind) {
-      const filteredLogs = storageService.getRegrindRecords().filter(
-        r => r.id !== target.id && r.jobCode !== target.jobCode && r.workOrder !== target.jobCode
-      );
-      storageService.saveRegrindRecords(filteredLogs);
-    }
+    // Strictly remove matching Master Log entry regardless of status (1:1 parity with Queue)
+    const filteredLogs = storageService.getRegrindRecords().filter(
+      r => r.id !== target.id && r.jobCode !== target.jobCode && r.workOrder !== target.jobCode
+    );
+    storageService.saveRegrindRecords(filteredLogs);
+    this.syncAllQueueTicketsToMasterLogs(finalTickets);
+
+    storageService.addAuditLog(
+      'REGRIND',
+      `Deleted queue ticket ${target.jobCode} (${target.partName}) and synced removal to Master Logs & Repair Stock`,
+      `ลบใบงาน ${target.jobCode} (${target.partName}) พร้อมซิงค์ลบออกจากหน้าประวัติซ่อมและสต็อกอะไหล่หมุนเวียนเรียบร้อยแล้ว`,
+      target.lineId
+    );
 
     return {
       success: true,
       message: isEn
-        ? `🗑️ Removed ticket ${target.jobCode} (${target.partName}) from the queue`
-        : `🗑️ ลบคิวงาน ${target.jobCode} (${target.partName}) ออกจากตารางคิวเรียบร้อยแล้ว`
+        ? `🗑️ Removed ticket ${target.jobCode} (${target.partName}) from Queue & History Logs`
+        : `🗑️ ลบใบงาน ${target.jobCode} (${target.partName}) ออกจากตารางคิวและประวัติซ่อมเรียบร้อยแล้ว`
     };
   }
 

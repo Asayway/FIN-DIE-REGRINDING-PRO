@@ -37,7 +37,8 @@ import {
   DowntimeSummaryByLine,
   Downtime30DayReport,
   PartWorkpiecePhoto,
-  PartRepairStockItem
+  PartRepairStockItem,
+  RepairStockIssueRecord
 } from '../types';
 
 import {
@@ -104,6 +105,7 @@ const STORAGE_KEYS = {
   TV_DISPLAY_CONFIGS: 'fin_press_tv_display_configs',
   PART_WORKPIECE_PHOTOS: 'fin_press_part_workpiece_photos_v1',
   PART_REPAIR_STOCKS: 'fin_press_part_repair_stocks_v1',
+  PART_REPAIR_STOCK_ISSUES: 'fin_press_part_repair_stock_issues_v1',
   SEED_INITIALIZED: 'fin_press_seed_init_v12_stages_2025'
 };
 
@@ -4846,6 +4848,156 @@ class StorageService {
     this.notify();
   }
 
+  // ==========================================
+  // REPAIR STOCK ISSUE LEDGER (ประวัติเบิกใช้งาน / แก้ไข / คืนสต็อก)
+  // ==========================================
+  public getRepairStockIssues(): RepairStockIssueRecord[] {
+    const raw = safeStorage.getItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // fallback
+      }
+    }
+    return [];
+  }
+
+  public saveRepairStockIssues(records: RepairStockIssueRecord[]): void {
+    safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES, JSON.stringify(records));
+    this.notify();
+  }
+
+  public issueRepairStock(input: {
+    partCode: string;
+    partName: string;
+    stageName?: string;
+    lineId: ProductionLineId;
+    quantity: number;
+    requestedBy: string;
+    dieCode?: string;
+    note?: string;
+  }): RepairStockIssueRecord {
+    const qty = Math.max(1, Math.floor(Number(input.quantity) || 0));
+    const nowIso = new Date().toISOString();
+    const requester = (input.requestedBy || '').trim() || this.getCurrentUser().name;
+    const newRecord: RepairStockIssueRecord = {
+      id: `ISS-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      partCode: input.partCode,
+      partName: input.partName,
+      stageName: input.stageName,
+      lineId: input.lineId,
+      quantity: qty,
+      originalQuantity: qty,
+      requestedBy: requester,
+      dieCode: input.dieCode?.trim() || undefined,
+      note: input.note?.trim() || undefined,
+      status: 'ACTIVE',
+      issuedAt: nowIso,
+      updatedAt: nowIso
+    };
+
+    const existing = this.getRepairStockIssues();
+    existing.unshift(newRecord);
+    safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES, JSON.stringify(existing));
+
+    this.addAuditLog(
+      'STOCK',
+      `Issued ${qty} EA of "${input.partName}" (${input.partCode}) to Line ${input.lineId} by ${requester}${input.note ? ` — ${input.note}` : ''}`,
+      `เบิกอะไหล่ซ่อม "${input.partName}" จำนวน ${qty} ชิ้น ไปใช้งานไลน์ ${input.lineId} (ผู้เบิก: ${requester})`,
+      input.lineId
+    );
+    this.notify();
+    return newRecord;
+  }
+
+  public updateRepairStockIssueQty(
+    issueId: string,
+    newQuantity: number,
+    options?: {
+      lineId?: ProductionLineId;
+      note?: string;
+      editReason?: string;
+    }
+  ): RepairStockIssueRecord | null {
+    const records = this.getRepairStockIssues();
+    const idx = records.findIndex(r => r.id === issueId);
+    if (idx === -1) return null;
+
+    const target = records[idx];
+    if (target.status === 'REVERSED') return null;
+
+    const cleanQty = Math.max(1, Math.floor(Number(newQuantity) || 0));
+    const oldQty = target.quantity;
+    const nextLine = options?.lineId || target.lineId;
+    const nowIso = new Date().toISOString();
+    const reasonText = options?.editReason?.trim();
+    const updatedNote =
+      options?.note !== undefined
+        ? options.note.trim() || undefined
+        : reasonText
+        ? target.note
+          ? `${target.note} | แก้ไข: ${reasonText}`
+          : reasonText
+        : target.note;
+
+    const updated: RepairStockIssueRecord = {
+      ...target,
+      quantity: cleanQty,
+      lineId: nextLine,
+      note: updatedNote,
+      updatedAt: nowIso
+    };
+
+    records[idx] = updated;
+    safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES, JSON.stringify(records));
+
+    const diff = cleanQty - oldQty;
+    const impactEn = diff < 0 ? `returned ${Math.abs(diff)} EA to ready stock` : diff > 0 ? `issued ${diff} additional EA` : 'updated line/note';
+    const impactTh = diff < 0 ? `คืนสต็อกพร้อมเบิก ${Math.abs(diff)} ชิ้น` : diff > 0 ? `เบิกเพิ่ม ${diff} ชิ้น` : 'อัปเดตรายละเอียด';
+
+    this.addAuditLog(
+      'STOCK',
+      `Edited issue ${target.id} for "${target.partName}" (Line ${nextLine}): ${oldQty} EA -> ${cleanQty} EA (${impactEn})${reasonText ? ` — ${reasonText}` : ''}`,
+      `แก้ไขยอดเบิกอะไหล่ "${target.partName}" (ไลน์ ${nextLine}): ${oldQty} -> ${cleanQty} ชิ้น (${impactTh})${reasonText ? ` เหตุผล: ${reasonText}` : ''}`,
+      nextLine
+    );
+    this.notify();
+    return updated;
+  }
+
+  public reverseRepairStockIssue(issueId: string, reason?: string): RepairStockIssueRecord | null {
+    const records = this.getRepairStockIssues();
+    const idx = records.findIndex(r => r.id === issueId);
+    if (idx === -1) return null;
+
+    const target = records[idx];
+    if (target.status === 'REVERSED') return target;
+
+    const nowIso = new Date().toISOString();
+    const cleanReason = reason?.trim() || 'ยกเลิกและคืนเข้าสต็อกพร้อมเบิก';
+    const updated: RepairStockIssueRecord = {
+      ...target,
+      status: 'REVERSED',
+      reversedAt: nowIso,
+      updatedAt: nowIso,
+      reversalReason: cleanReason
+    };
+
+    records[idx] = updated;
+    safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES, JSON.stringify(records));
+
+    this.addAuditLog(
+      'STOCK',
+      `Reversed issue ${target.id}: returned ${target.quantity} EA of "${target.partName}" from Line ${target.lineId} back to ready stock (${cleanReason})`,
+      `ยกเลิกการเบิกและคืน "${target.partName}" จำนวน ${target.quantity} ชิ้น (ไลน์ ${target.lineId}) กลับเข้าสต็อกพร้อมเบิก (${cleanReason})`,
+      target.lineId
+    );
+    this.notify();
+    return updated;
+  }
+
   public exportFullBackupJSON(): string {
     const backupData = {
       version: 'FIN_DIE_REGRIND_PRO_V2.4',
@@ -4854,6 +5006,8 @@ class StorageService {
       lifeStandards: this.getLifeStandards(),
       regrindMasterStandards: this.getRegrindMasterStandards(),
       regrindRecords: this.getRegrindRecords(),
+      partRepairStocks: this.getPartRepairStocks(),
+      repairStockIssues: this.getRepairStockIssues(),
       auditLogs: this.getAuditLogs(),
       settings: this.getSettings()
     };
@@ -4869,6 +5023,12 @@ class StorageService {
       if (Array.isArray(parsed.partMasters)) this.savePartMasters(parsed.partMasters);
       if (Array.isArray(parsed.lifeStandards)) this.saveLifeStandards(parsed.lifeStandards);
       if (Array.isArray(parsed.regrindRecords)) safeStorage.setItem(STORAGE_KEYS.REGRINDS, JSON.stringify(parsed.regrindRecords));
+      if (parsed.partRepairStocks && typeof parsed.partRepairStocks === 'object') {
+        safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCKS, JSON.stringify(parsed.partRepairStocks));
+      }
+      if (Array.isArray(parsed.repairStockIssues)) {
+        safeStorage.setItem(STORAGE_KEYS.PART_REPAIR_STOCK_ISSUES, JSON.stringify(parsed.repairStockIssues));
+      }
       this.addAuditLog('SYSTEM', 'Restored system database from full JSON backup file');
       this.notify();
       return { success: true, message: 'นำเข้าข้อมูลสำรอง (Full Backup Restore) สำเร็จเรียบร้อยแล้ว' };

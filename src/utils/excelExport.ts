@@ -752,8 +752,11 @@ export function exportPartRepairStockExcel(repairRows: any[], lineColumns: any[]
           'PART NAME': row.partName || '',
           'DRAWING NO.': row.drawingCode || '',
           'READY TO ISSUE (EA)': row.readyToUseQty || 0,
+          'ISSUED TO PROD (EA)': row.issuedQty || 0,
+          'READY FOR QC (EA)': row.readyForQcQty || 0,
           'GRINDING IN-PROCESS (EA)': row.inProcessQty || 0,
-          'AWAITING REPAIR (EA)': row.awaitingRepairQty || 0,
+          'QUEUED / AWAITING (EA)': row.awaitingRepairQty || 0,
+          'SCRAPPED (EA)': row.scrappedQty || 0,
           'TOTAL POOL (EA)': row.totalCirculationQty || 0
         }
       : {
@@ -763,8 +766,11 @@ export function exportPartRepairStockExcel(repairRows: any[], lineColumns: any[]
           'PART NAME (ชื่อชิ้นส่วน)': row.partName || '',
           'DRAWING NO. (เลขที่แบบ)': row.drawingCode || '',
           'พร้อมเบิกใช้งาน (READY EA)': row.readyToUseQty || 0,
+          'เบิกใช้งานแล้ว (ISSUED EA)': row.issuedQty || 0,
+          'รอตรวจ QC (READY FOR QC EA)': row.readyForQcQty || 0,
           'กำลังเจียร (IN-PROCESS EA)': row.inProcessQty || 0,
-          'รอส่งซ่อม (AWAITING REPAIR EA)': row.awaitingRepairQty || 0,
+          'รอส่งซ่อม/คิว (AWAITING EA)': row.awaitingRepairQty || 0,
+          'คัดทิ้ง (SCRAP EA)': row.scrappedQty || 0,
           'รวมสต็อกหมุนเวียน (TOTAL POOL EA)': row.totalCirculationQty || 0
         };
 
@@ -796,8 +802,11 @@ export function exportPartRepairStockExcel(repairRows: any[], lineColumns: any[]
     { wch: 28 }, // PART NAME
     { wch: 18 }, // DRAWING NO.
     { wch: 16 }, // READY
+    { wch: 16 }, // ISSUED
+    { wch: 16 }, // READY QC
     { wch: 16 }, // IN-PROCESS
     { wch: 18 }, // AWAITING
+    { wch: 14 }, // SCRAP
     { wch: 20 }  // TOTAL POOL
   ];
   lineColumns.forEach(() => {
