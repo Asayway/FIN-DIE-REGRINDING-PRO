@@ -137,6 +137,33 @@ export const PartMasterView: React.FC = () => {
   const [lineConfigs, setLineConfigs] = useState<LineActiveConfiguration[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(() => storageService.getUsdExchangeRate());
   const [exchangeRateInput, setExchangeRateInput] = useState<string>(() => String(storageService.getUsdExchangeRate()));
+
+  // Collapsible Column Groups State (Persisted in localStorage)
+  const [collapsedGroups, setCollapsedGroups] = useState<{
+    shotCycle: boolean;
+    regrindMatrix: boolean;
+    pricing: boolean;
+  }>(() => {
+    try {
+      const saved = localStorage.getItem('fin_press_part_master_collapsed_groups_v1');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return { shotCycle: false, regrindMatrix: false, pricing: false };
+  });
+
+  const toggleGroupCollapse = (groupKey: 'shotCycle' | 'regrindMatrix' | 'pricing') => {
+    setCollapsedGroups(prev => {
+      const next = { ...prev, [groupKey]: !prev[groupKey] };
+      try {
+        localStorage.setItem('fin_press_part_master_collapsed_groups_v1', JSON.stringify(next));
+      } catch {
+        // Safe storage fallback
+      }
+      return next;
+    });
+  };
   
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStage, setSelectedStage] = useState<string>('ALL');
@@ -1157,6 +1184,47 @@ export const PartMasterView: React.FC = () => {
                 className="w-16 bg-[#111111] border border-[#666666] focus:border-cyan-400 px-1.5 py-0.5 text-center text-cyan-300 font-bold tabular-nums focus:outline-none"
               />
               <span className="text-slate-400 text-[11px]">THB</span>
+            </div>
+
+            {/* Collapsible Group Quick Toggles */}
+            <div className="flex items-center gap-1 bg-[#151a23] border border-[#444] px-2 py-1 text-[11px] font-mono">
+              <span className="text-slate-400 mr-1">{isEn ? 'Groups:' : 'ซ่อนกลุ่ม:'}</span>
+              <button
+                type="button"
+                onClick={() => toggleGroupCollapse('shotCycle')}
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                  collapsedGroups.shotCycle
+                    ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
+                    : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
+                }`}
+                title={isEn ? 'Toggle Shot Usage Cycle columns' : 'คลิกพับ/ขยายกลุ่ม Shot Cycle'}
+              >
+                2. Shot {collapsedGroups.shotCycle ? '(Collapsed)' : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleGroupCollapse('regrindMatrix')}
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                  collapsedGroups.regrindMatrix
+                    ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
+                    : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
+                }`}
+                title={isEn ? 'Toggle Re-Grinding Matrix columns' : 'คลิกพับ/ขยายกลุ่ม Re-Grinding Matrix'}
+              >
+                3. Regrind {collapsedGroups.regrindMatrix ? '(Collapsed)' : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleGroupCollapse('pricing')}
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                  collapsedGroups.pricing
+                    ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
+                    : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
+                }`}
+                title={isEn ? 'Toggle Pricing & Supplier columns' : 'คลิกพับ/ขยายกลุ่ม Pricing & Supplier'}
+              >
+                4. Pricing {collapsedGroups.pricing ? '(Collapsed)' : ''}
+              </button>
             </div>
 
             {(selectedStage !== 'ALL' || selectedLineFilter !== 'ALL' || searchTerm) && (

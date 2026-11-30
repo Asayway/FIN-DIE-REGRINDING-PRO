@@ -895,5 +895,16 @@ export const MOLD_DIE_MASTER_ITEMS_2025: MoldDieMasterItem[] = [
     "installQty": { "e1": 180, "e3_1": 180, "e3_2": 168, "e3_3": 168, "totalQty": 1002 },
     "shotLifeCycle": {},
     "regrindStandard": { "perGrindMm": "-", "totalGrindMm": "-", "regrindCycles": "-", "note": "-" }
+  },
+  {
+    "no": 80,
+    "stage": "PIERCE & BURRING",
+    "partName": "PIERCE PUNCH (Ø7) (WIDE LOWER)",
+    "drawingNo": "DWG-P-82174",
+    "newSpecMm": 46.20,
+    "scrapLimitMm": 44.80,
+    "installQty": { "e3_2": 168, "e3_3": 168, "totalQty": 336 },
+    "shotLifeCycle": { "e1_pcm": 1.5, "e2_gold": 15, "e3_1_pcm": 1.5, "e3_2_gold": 15, "e3_3_gold": 15, "e4_bare": 15, "e5_bare": 15, "e6_pcm": 1.5 },
+    "regrindStandard": { "perGrindMm": "0.10", "totalGrindMm": "1.40", "regrindCycles": "14 time", "note": "Change every 10 -15 Day (เปลี่ยนทุกๆ 10-15 วัน)" }
   }
 ];

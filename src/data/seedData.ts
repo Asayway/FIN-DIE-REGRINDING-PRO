@@ -179,6 +179,27 @@ export const INITIAL_PART_MASTERS: PartMaster[] = MOLD_DIE_MASTER_ITEMS_2025.map
   const tubeSizeCompat = item.partName.includes('Ø5') ? 'Ø5' : item.partName.includes('Ø7') ? 'Ø7' : 'BOTH';
   const isDisposable = item.regrindStandard.perGrindMm.toLowerCase().includes('dispose') || item.regrindStandard.note.toLowerCase().includes('dispose');
 
+  const priceMap: Record<string, { thb: number; usd: number; supplier: string }> = {
+    'DWG-PB-001': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+    'DWG-PB-002': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+    'DWG-P-82174': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+    'DWG-PB-003': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+    'DWG-PB-004': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+    'DWG-PB-005': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+    'DWG-IR-001': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
+    'DWG-IR-002': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
+    'DWG-IR-003': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
+    'DWG-IR-004': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
+    'DWG-LV-001': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
+    'DWG-LV-002': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
+    'DWG-RF-001': { thb: 2335.65, usd: 67.7, supplier: 'KISUNG' },
+    'DWG-RF-002': { thb: 9287.40, usd: 269.2, supplier: 'KISUNG' }
+  };
+  const customPrice = priceMap[item.drawingNo];
+  const unitCostThb = customPrice ? customPrice.thb : (isDie ? 18000 : 12000);
+  const unitPriceUsd = customPrice ? customPrice.usd : Number((unitCostThb / 34.5).toFixed(2));
+  const supplierName = customPrice ? customPrice.supplier : 'MISUMI / SAN-EI';
+
   return {
     partCode: item.drawingNo || `PM-${String(item.no).padStart(3, '0')}`,
     partName: item.partName,
@@ -188,7 +209,11 @@ export const INITIAL_PART_MASTERS: PartMaster[] = MOLD_DIE_MASTER_ITEMS_2025.map
     tubeSizeCompat,
     drawingNumber: item.drawingNo,
     unit: 'EA',
-    unitCostThb: isDie ? 18000 : 12000,
+    unitCostThb,
+    unitPriceThb: unitCostThb,
+    unitPriceUsd,
+    supplier: supplierName,
+    supplierName,
     description: `${item.stage} - ${item.partName}`,
     isImportedSeed: true,
     maintenanceType: isDisposable ? 'DISPOSE' : 'REGRIND',
