@@ -127,11 +127,19 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
   };
 
   useEffect(() => {
+    regrindService.syncAllQueueTicketsToMasterLogs();
     reloadData();
-    const unsub = storageService.subscribe(() => {
+    const unsubStorage = storageService.subscribe(() => {
       reloadData();
     });
-    return () => unsub();
+    const unsubRegrind = regrindService.subscribe(() => {
+      regrindService.syncAllQueueTicketsToMasterLogs();
+      reloadData();
+    });
+    return () => {
+      unsubStorage();
+      unsubRegrind();
+    };
   }, []);
 
   // Filter dynamic dropdown options
@@ -161,7 +169,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
   }, [historyRecords]);
 
   const filteredHistory = useMemo(() => {
-    return historyRecords.filter(rec => {
+    const filtered = historyRecords.filter(rec => {
       // 1. Text Search (Tool ID, Operator, Job Code, Part Name, Serial/Lot)
       if (tableSearch.trim()) {
         const q = tableSearch.toLowerCase().trim();
@@ -209,13 +217,26 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
       // 6. Date Range filter
       if (historyStartDate || historyEndDate) {
-        const recDate = rec.regrindDate || (rec.timestamp ? rec.timestamp.substring(0, 10) : '');
+        const recDate = rec.regrindDate || (rec as any).scheduledDate || (rec.timestamp ? rec.timestamp.substring(0, 10) : '');
         if (!isDateInSelectedRange(recDate, historyStartDate, historyEndDate)) {
           return false;
         }
       }
 
       return true;
+    });
+
+    // Always sort newest-first so newly queued / updated jobs appear immediately at Row #1
+    return [...filtered].sort((a, b) => {
+      const aDate = a.regrindDate || (a as any).scheduledDate || (a.timestamp ? a.timestamp.slice(0, 10) : '');
+      const bDate = b.regrindDate || (b as any).scheduledDate || (b.timestamp ? b.timestamp.slice(0, 10) : '');
+      if (bDate !== aDate) return bDate.localeCompare(aDate);
+
+      const aTime = new Date(a.timestamp || a.completedDate || 0).getTime() || 0;
+      const bTime = new Date(b.timestamp || b.completedDate || 0).getTime() || 0;
+      if (bTime !== aTime) return bTime - aTime;
+
+      return (b.jobCode || b.id || '').localeCompare(a.jobCode || a.id || '');
     });
   }, [
     historyRecords,
@@ -239,9 +260,17 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
     filteredHistory.forEach((rec, idx) => {
       const partMaster = partMasterMap.get(rec.partCode);
-      const newPrice = partMaster?.unitCostThb || 0;
+      const canonicalPm = partMaster
+        ? resolveCanonicalPartSpecs(partMaster, {
+            lineId: rec.lineId,
+            exchangeRate: storageService.getUsdExchangeRate()
+          })
+        : undefined;
+      const newPrice = rec.newPartPriceThb !== undefined
+        ? rec.newPartPriceThb
+        : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
       const repairCost = (rec.cost || 0) + (rec.sparePartsCost || 0);
-      const netSaving = Math.max(0, newPrice - repairCost);
+      const netSaving = newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0;
       const savingPercent = newPrice > 0 ? ((netSaving / newPrice) * 100).toFixed(1) + '%' : '0%';
 
       const row = [
@@ -400,6 +429,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
           >
             <option value="ALL">{isEnglish ? 'All Statuses' : 'ทุกสถานะ (All Statuses)'}</option>
             <option value="EMERGENCY">{isEnglish ? '🚨 Urgent #1' : '🚨 งานด่วน #1 (Urgent Job)'}</option>
+            <option value="IN_PROCESS">{isEnglish ? '⚡ Grinding (In-Process)' : '⚡ กำลังเจียร (In-Process)'}</option>
             <option value="WAITING">{isEnglish ? '⏳ Waiting Queue' : '⏳ รอคิวเจียร (Waiting Queue)'}</option>
             <option value="POSTPONED">{isEnglish ? '🟡 Postponed' : '🟡 งานเลื่อน (Postponed / Shifted)'}</option>
             <option value="READY">{isEnglish ? '🔵 Ready for QC' : '🔵 งานเจียรเสร็จแล้ว (รอตรวจ QC)'}</option>
@@ -407,7 +437,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             <option value="SCRAP">{isEnglish ? '❌ Cancelled / Scrapped' : '❌ ยกเลิก / คัดทิ้ง (ครบลิมิตเจียร)'}</option>
           </select>
 
-          {/* Date Range Filter */}
+          {/* Daily / Weekly / Monthly Quick Filter + Custom Date Range Picker */}
           <DateRangeFilter
             startDate={historyStartDate}
             endDate={historyEndDate}
@@ -415,8 +445,9 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
               setHistoryStartDate(s);
               setHistoryEndDate(e);
             }}
-            maxDaysAllowed={90}
+            maxDaysAllowed={366}
             compact={true}
+            showPeriodPresets={true}
           />
 
           {/* Clear Filters Button */}
@@ -491,10 +522,36 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             <tbody className="divide-y divide-slate-800/80 bg-slate-950/40 font-mono">
               {filteredHistory.length === 0 ? (
                 <tr>
-                  <td colSpan={23} className="p-8 text-center text-slate-500 font-sans">
-                    {isEnglish
-                      ? 'No regrind or scrap records match your current search filters'
-                      : 'ไม่พบข้อมูลงานเจียระไนที่ตรงกับเงื่อนไขการค้นหา'}
+                  <td colSpan={23} className="p-8 text-center text-slate-400 font-sans">
+                    <p className="text-sm font-medium">
+                      {isEnglish
+                        ? 'No regrind or scrap records match your current search or period filters'
+                        : 'ไม่พบข้อมูลงานเจียระไนในช่วงเวลาหรือเงื่อนไขที่เลือก'}
+                    </p>
+                    {(tableSearch ||
+                      tableToolFilter !== 'ALL' ||
+                      tableOperatorFilter !== 'ALL' ||
+                      tableLineFilter !== 'ALL' ||
+                      tableStatusFilter !== 'ALL' ||
+                      historyStartDate ||
+                      historyEndDate) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTableSearch('');
+                          setTableToolFilter('ALL');
+                          setTableOperatorFilter('ALL');
+                          setTableLineFilter('ALL');
+                          setTableStatusFilter('ALL');
+                          setHistoryStartDate('');
+                          setHistoryEndDate('');
+                        }}
+                        className="mt-3 px-3.5 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>{isEnglish ? 'Show All Records' : 'แสดงทั้งหมด'}</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -594,14 +651,18 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
                     {/* 4.1. Grind Finished Date */}
                     <td className="px-2 py-2 whitespace-nowrap">
-                      {rec.completedDate ? (
-                        <span className="text-emerald-300 font-bold flex items-center gap-1">
-                          <span>✓</span>
-                          <span>{rec.completedDate.length >= 10 ? rec.completedDate.substring(0, 10) : rec.completedDate}</span>
-                        </span>
-                      ) : (
-                        <span className="text-slate-500 font-mono text-[10px]">-</span>
-                      )}
+                      {(() => {
+                        const statusKey = resolveUnifiedStatusKey(rec);
+                        const isFinished = statusKey === 'READY' || statusKey === 'COMPLETED' || statusKey === 'SCRAP';
+                        return isFinished && rec.completedDate ? (
+                          <span className="text-emerald-300 font-bold flex items-center gap-1">
+                            <span>✓</span>
+                            <span>{rec.completedDate.length >= 10 ? rec.completedDate.substring(0, 10) : rec.completedDate}</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 font-mono text-[10px]">-</span>
+                        );
+                      })()}
                     </td>
 
                     {/* 5. Line */}

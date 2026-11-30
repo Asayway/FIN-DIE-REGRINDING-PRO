@@ -17,6 +17,7 @@ export interface DateRangeFilterProps {
   isHmi?: boolean;
   className?: string;
   compact?: boolean;
+  showPeriodPresets?: boolean;
 }
 
 /**
@@ -64,7 +65,8 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
   maxDaysAllowed = 31,
   isHmi = false,
   className = '',
-  compact = false
+  compact = false,
+  showPeriodPresets = false
 }) => {
   const { language } = useLanguage();
   const isEn = language === 'EN' || language === 'DUAL';
@@ -148,6 +150,44 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
     onChangeRange(startDate, newEnd);
   };
 
+  // Period Preset Bounds (Today, This Week Mon-Sun, This Month 1st-Last)
+  const getTodayBounds = (): [string, string] => {
+    const todayStr = formatDateToYYYYMMDD(new Date());
+    return [todayStr, todayStr];
+  };
+
+  const getWeekBounds = (): [string, string] => {
+    const now = new Date();
+    const dayOfWeek = now.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const monday = new Date(now);
+    monday.setDate(now.getDate() + diffToMonday);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    return [formatDateToYYYYMMDD(monday), formatDateToYYYYMMDD(sunday)];
+  };
+
+  const getMonthBounds = (): [string, string] => {
+    const now = new Date();
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return [formatDateToYYYYMMDD(firstDay), formatDateToYYYYMMDD(lastDay)];
+  };
+
+  const [todayStart, todayEnd] = getTodayBounds();
+  const [weekStart, weekEnd] = getWeekBounds();
+  const [monthStart, monthEnd] = getMonthBounds();
+
+  const activePeriodKey: 'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM' = !startDate && !endDate
+    ? 'ALL'
+    : startDate === todayStart && endDate === todayEnd
+    ? 'DAILY'
+    : startDate === weekStart && endDate === weekEnd
+    ? 'WEEKLY'
+    : startDate === monthStart && endDate === monthEnd
+    ? 'MONTHLY'
+    : 'CUSTOM';
+
   // Preset Handlers
   const handlePresetDays = (days: number) => {
     setWarningMsg(null);
@@ -157,16 +197,25 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
     onChangeRange(formatDateToYYYYMMDD(start), formatDateToYYYYMMDD(today));
   };
 
+  const handlePresetToday = () => {
+    setWarningMsg(null);
+    onChangeRange(todayStart, todayEnd);
+  };
+
+  const handlePresetThisWeek = () => {
+    setWarningMsg(null);
+    onChangeRange(weekStart, weekEnd);
+  };
+
   const handlePresetThisMonth = () => {
     setWarningMsg(null);
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    const now = new Date();
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     
     // Check if month length exceeds maxDaysAllowed
     const diffDays = Math.floor((lastDay.getTime() - firstDay.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     if (diffDays > maxDaysAllowed) {
-      // cap to maxDaysAllowed
       const cappedLast = new Date(firstDay);
       cappedLast.setDate(firstDay.getDate() + (maxDaysAllowed - 1));
       onChangeRange(formatDateToYYYYMMDD(firstDay), formatDateToYYYYMMDD(cappedLast));
@@ -186,9 +235,67 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
   return (
     <div className={`relative inline-flex flex-col gap-0.5 ${className}`}>
       {/* Date Range Control Toolbar */}
-      <div className={`flex items-center gap-1 flex-wrap ${
+      <div className={`flex items-center gap-1.5 flex-wrap ${
         isHmi ? 'text-green-300' : 'text-slate-200'
       }`}>
+        {/* Daily / Weekly / Monthly / All Quick Segmented Tabs */}
+        {showPeriodPresets && (
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-900 border border-slate-700 h-7 shrink-0"
+            role="group"
+            aria-label={isEn ? 'Period Quick Filters' : 'ตัวกรองช่วงเวลา'}
+          >
+            <button
+              type="button"
+              onClick={handleClear}
+              className={`px-2 py-0.5 h-6 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activePeriodKey === 'ALL'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title={isEn ? 'Show all records (newest first)' : 'แสดงทั้งหมด (เรียงล่าสุดก่อน)'}
+            >
+              {isEn ? 'All' : 'ทั้งหมด'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePresetToday}
+              className={`px-2 py-0.5 h-6 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activePeriodKey === 'DAILY'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title={isEn ? `Daily (${todayStart})` : `รายวัน (${todayStart})`}
+            >
+              {isEn ? 'Daily' : 'รายวัน'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePresetThisWeek}
+              className={`px-2 py-0.5 h-6 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activePeriodKey === 'WEEKLY'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title={isEn ? `Weekly (${weekStart} – ${weekEnd})` : `รายสัปดาห์ (${weekStart} – ${weekEnd})`}
+            >
+              {isEn ? 'Weekly' : 'รายสัปดาห์'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePresetThisMonth}
+              className={`px-2 py-0.5 h-6 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activePeriodKey === 'MONTHLY'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title={isEn ? `Monthly (${monthStart} – ${monthEnd})` : `รายเดือน (${monthStart} – ${monthEnd})`}
+            >
+              {isEn ? 'Monthly' : 'รายเดือน'}
+            </button>
+          </div>
+        )}
+
         {/* Main Calendar Trigger & Quick Input Group */}
         <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-lg border transition-all h-7 ${
           hasFilter

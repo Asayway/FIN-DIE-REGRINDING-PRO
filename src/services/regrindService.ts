@@ -77,6 +77,8 @@ class RegrindService {
         };
         safeStorage.setItem(STORAGE_KEYS.MATRICES, JSON.stringify(matrixMap));
       }
+      // Ensure all existing & initial queue tickets are mirrored into Master Logs across every status
+      this.syncAllQueueTicketsToMasterLogs();
     } catch (e) {
       console.warn('Storage initialization fallback:', e);
     }
@@ -488,6 +490,7 @@ class RegrindService {
 
     const finalTickets = [emergencyTicket, ...otherActiveJobs, ...inactiveJobs];
     this.saveQueueTickets(finalTickets);
+    this.syncAllQueueTicketsToMasterLogs(finalTickets);
 
     storageService.addAuditLog(
       'REGRIND',
@@ -515,6 +518,7 @@ class RegrindService {
     tickets[idx].status = 'IN_PROCESS';
     tickets[idx].updatedAt = new Date().toISOString();
     this.saveQueueTickets(tickets);
+    this.syncTicketToMasterLogs(tickets[idx]);
     return {
       success: true,
       message: isEn
@@ -523,151 +527,308 @@ class RegrindService {
     };
   }
 
+  private buildMasterLogPayloadFromTicket(
+    ticket: RegrindWorkTicket,
+    partMasters: ReturnType<typeof storageService.getPartMasters>,
+    lifeStandards: ReturnType<typeof storageService.getLifeStandards>,
+    regrindStandards: ReturnType<typeof storageService.getRegrindMasterStandards>,
+    lineConfigs: ReturnType<typeof storageService.getLineConfigs>,
+    exchangeRate: number
+  ): any {
+    const pm = partMasters.find(p => p.partCode === ticket.partCode || p.partName === ticket.partName);
+    const canonicalPm = pm
+      ? resolveCanonicalPartSpecs(pm, {
+          lineId: ticket.lineId,
+          lifeStd: lifeStandards.find(l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode),
+          regrindStd: regrindStandards.find(s => s.partCode === pm.partCode || s.partName.trim().toLowerCase() === pm.partName.trim().toLowerCase()),
+          lineConfigs,
+          exchangeRate
+        })
+      : undefined;
+    const calcNewPrice = ticket.newPartPricePerUnit !== undefined
+      ? ticket.newPartPricePerUnit
+      : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+    const calcLaborMinutes = Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
+    const calcLaborCost = Math.round((calcLaborMinutes / 60) * 180);
+    const calcSpareCost = ticket.sparePartsCost || 0;
+    const calcTotalCost = ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost);
+    const qty = Math.max(1, ticket.quantity || 1);
+    const calcTotalNewPrice = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((calcNewPrice * qty).toFixed(2));
+    const calcNetSaving = ticket.netSavingTHB !== undefined
+      ? ticket.netSavingTHB
+      : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0);
+    const calcSavingPercent = calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%';
+
+    let mappedStatus: any = 'WAITING REGRIND';
+    let inspectionRes: 'PASSED' | 'FAILED' | 'PENDING' | 'REWORK_REQUIRED' = 'PENDING';
+    let inspectionStat = 'PENDING';
+
+    if (ticket.status === 'COMPLETED') {
+      mappedStatus = 'COMPLETED';
+      inspectionRes = 'PASSED';
+      inspectionStat = 'PASSED';
+    } else if (ticket.status === 'READY') {
+      mappedStatus = 'READY TO USE';
+      inspectionRes = 'PENDING';
+      inspectionStat = 'AWAITING_QC';
+    } else if (ticket.status === 'IN_PROCESS') {
+      mappedStatus = 'REGRINDING';
+      inspectionRes = 'PENDING';
+      inspectionStat = 'IN_PROCESS';
+    } else if (ticket.status === 'SCRAP' || ticket.isScrapped) {
+      mappedStatus = 'SCRAP';
+      inspectionRes = 'FAILED';
+      inspectionStat = 'FAILED_SCRAPPED';
+    } else if (ticket.status === 'CANCELLED') {
+      mappedStatus = 'SCRAP';
+      inspectionRes = 'FAILED';
+      inspectionStat = 'CANCELLED';
+    } else if (ticket.status === 'POSTPONED') {
+      mappedStatus = 'HOLD';
+      inspectionRes = 'PENDING';
+      inspectionStat = 'POSTPONED';
+    } else if (ticket.status === 'PAUSED') {
+      mappedStatus = 'WAITING REGRIND';
+      inspectionRes = 'PENDING';
+      inspectionStat = 'PAUSED';
+    } else if (ticket.isEmergency || ticket.urgency === 'EMERGENCY') {
+      mappedStatus = 'WAITING REGRIND';
+      inspectionRes = 'PENDING';
+      inspectionStat = 'EMERGENCY_URGENT';
+    }
+
+    const isFinishedStatus =
+      ticket.status === 'READY' ||
+      ticket.status === 'COMPLETED' ||
+      ticket.status === 'SCRAP' ||
+      ticket.status === 'CANCELLED';
+
+    return {
+      id: ticket.id,
+      jobCode: ticket.jobCode,
+      workOrder: ticket.jobCode,
+      lineId: (ticket.lineId as ProductionLineId) || 'E1',
+      lineLastUsed: (ticket.lineId as ProductionLineId) || 'E1',
+      dieCode: ticket.dieCode || ticket.finDie || `FD-${ticket.lineId || 'E1'}-01`,
+      finDie: ticket.dieCode || ticket.finDie || `FD-${ticket.lineId || 'E1'}-01`,
+      partCode: ticket.partCode,
+      partName: ticket.partName,
+      drawingNo: pm?.drawingNumber || canonicalPm?.drawingNumber || ticket.partCode,
+      drawingNumber: pm?.drawingNumber || canonicalPm?.drawingNumber,
+      serialNumber: ticket.qrCode || `QR-${ticket.lineId}-${ticket.partCode}`,
+      partInstanceOrLot: ticket.qrCode || `LOT-${ticket.lineId}-01`,
+      quantity: ticket.quantity || 1,
+      newSpecMm: ticket.nominalLengthMm ?? canonicalPm?.nominalLengthMm ?? 70.0,
+      nominalLengthMm: ticket.nominalLengthMm ?? canonicalPm?.nominalLengthMm ?? 70.0,
+      scrapLimitMm: ticket.minAllowedLengthMm ?? canonicalPm?.minAllowedLengthMm ?? 65.0,
+      minAllowedLengthMm: ticket.minAllowedLengthMm ?? canonicalPm?.minAllowedLengthMm ?? 65.0,
+      previousLength: ticket.previousLengthMm ?? (ticket.nominalLengthMm ?? 70.0),
+      currentLength: ticket.lengthAfterGrindMm ?? (ticket.previousLengthMm ?? 69.80),
+      actualGrindingRemovedMm: ticket.grindDepthMm ?? 0.20,
+      mmRemovedThisCycle: ticket.grindDepthMm ?? 0.20,
+      regrindCountBefore: ticket.regrindCountBefore ?? 0,
+      regrindCountAfter: ticket.regrindCountAfter ?? 1,
+      regrindCycleCount: ticket.regrindCountAfter ?? 1,
+      remainingRegrindCount: (() => {
+        const maxCyc = ticket.maxRegrindAllowed ?? 4;
+        const cycAfter = ticket.regrindCountAfter ?? 1;
+        const cycRem = Math.max(0, maxCyc - cycAfter);
+        const curLen = ticket.lengthAfterGrindMm ?? ticket.previousLengthMm;
+        const minLen = ticket.minAllowedLengthMm;
+        const step = ticket.grindDepthMm ?? 0.1;
+        if (typeof curLen === 'number' && typeof minLen === 'number' && step > 0) {
+          if (Number(curLen.toFixed(3)) < Number(minLen.toFixed(3)) - 1e-4) return 0;
+          const dimRem = Math.floor((curLen - minLen) / step + 1e-6);
+          return Math.max(0, Math.min(cycRem, dimRem));
+        }
+        return cycRem;
+      })(),
+      maxAllowedCycles: ticket.maxRegrindAllowed ?? 4,
+      maxRegrindAllowed: ticket.maxRegrindAllowed ?? 4,
+      performedBy: ticket.assignedTechnician || 'Thanakorn Phonpayung',
+      technicianName: ticket.assignedTechnician || 'Thanakorn Phonpayung',
+      regrindDate: ticket.scheduledDate || (ticket.createdAt ? ticket.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10)),
+      scheduledDate: ticket.scheduledDate,
+      shiftedFromDate: ticket.shiftedFromDate,
+      shiftedCount: ticket.shiftedCount,
+      completedDate: isFinishedStatus ? (ticket.completedDate || ticket.updatedAt || new Date().toISOString()) : undefined,
+      completionDate: isFinishedStatus ? (ticket.completedDate || ticket.updatedAt || new Date().toISOString()) : undefined,
+      timestamp: ticket.updatedAt || ticket.createdAt || new Date().toISOString(),
+      defectReason: ticket.defectReason || 'NORMAL_WEAR',
+      laborTimeMinutes: calcLaborMinutes,
+      laborHours: ticket.laborHours ?? 1,
+      laborCostThb: calcLaborCost,
+      newPartPriceThb: calcNewPrice,
+      newPartPriceTotal: calcTotalNewPrice,
+      totalTrueCost: calcTotalCost,
+      sparePartsCost: calcSpareCost,
+      sparePartsUsed: ticket.sparePartsUsed || '',
+      netSavingThb: calcNetSaving,
+      netSavingTHB: calcNetSaving,
+      netSavingPct: calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0,
+      savingPercent: calcSavingPercent,
+      surfaceRoughnessRa: ticket.surfaceRoughnessRa || 0.12,
+      hardnessHrc: ticket.hardnessHrc || 62.0,
+      inspectionResult: inspectionRes,
+      inspectionStatus: inspectionStat,
+      note: ticket.remarks || ticket.defectNotes || (this.isEnglishMode() ? `Job ${ticket.jobCode}` : `ใบงาน ${ticket.jobCode}`),
+      remarks: ticket.remarks || ticket.defectNotes,
+      isEmergency: Boolean(ticket.isEmergency || ticket.urgency === 'EMERGENCY'),
+      urgency: ticket.urgency || (ticket.isEmergency ? 'EMERGENCY' : 'NORMAL'),
+      isScrapped: Boolean(ticket.isScrapped || ticket.status === 'SCRAP' || ticket.status === 'CANCELLED'),
+      status: mappedStatus
+    };
+  }
+
+  private sortMasterLogRecordsNewestFirst<T extends { regrindDate?: string; scheduledDate?: string; timestamp?: string; completedDate?: string; jobCode?: string; id?: string }>(
+    records: T[]
+  ): T[] {
+    return [...records].sort((a, b) => {
+      const aDate = a.regrindDate || a.scheduledDate || (a.timestamp ? a.timestamp.slice(0, 10) : '');
+      const bDate = b.regrindDate || b.scheduledDate || (b.timestamp ? b.timestamp.slice(0, 10) : '');
+      if (bDate !== aDate) return bDate.localeCompare(aDate);
+
+      const aTime = new Date(a.timestamp || a.completedDate || 0).getTime() || 0;
+      const bTime = new Date(b.timestamp || b.completedDate || 0).getTime() || 0;
+      if (bTime !== aTime) return bTime - aTime;
+
+      return (b.jobCode || b.id || '').localeCompare(a.jobCode || a.id || '');
+    });
+  }
+
   // --- Centralized Live Two-Way Sync to Master Log Records in storageService ---
   public syncTicketToMasterLogs(ticket: RegrindWorkTicket): void {
     try {
-      const regrinds = storageService.getRegrindRecords();
-      const recIdx = regrinds.findIndex(r =>
-        r.jobCode === ticket.jobCode ||
-        r.workOrder === ticket.jobCode ||
-        r.id === ticket.id ||
-        (ticket.partCode && r.partCode === ticket.partCode && r.regrindDate === ticket.scheduledDate && r.lineId === ticket.lineId)
+      const existing = storageService.getRegrindRecords();
+      const matchedExisting = existing.find(
+        r => r.jobCode === ticket.jobCode || r.workOrder === ticket.jobCode || r.id === ticket.id
+      );
+      const remaining = existing.filter(
+        r => r.jobCode !== ticket.jobCode && r.workOrder !== ticket.jobCode && r.id !== ticket.id
       );
 
-      const pm = storageService.getPartMasters().find(p => p.partCode === ticket.partCode || p.partName === ticket.partName);
-      const canonicalPm = pm
-        ? resolveCanonicalPartSpecs(pm, {
-            lineId: ticket.lineId,
-            lifeStd: storageService.getLifeStandards().find(l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode),
-            regrindStd: storageService.getRegrindMasterStandards().find(s => s.partCode === pm.partCode || s.partName.trim().toLowerCase() === pm.partName.trim().toLowerCase()),
-            lineConfigs: storageService.getLineConfigs(),
-            exchangeRate: storageService.getUsdExchangeRate()
-          })
-        : undefined;
-      const calcNewPrice = ticket.newPartPricePerUnit !== undefined
-        ? ticket.newPartPricePerUnit
-        : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
-      const calcLaborMinutes = Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
-      const calcLaborCost = Math.round((calcLaborMinutes / 60) * 180);
-      const calcSpareCost = ticket.sparePartsCost || 0;
-      const calcTotalCost = ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost);
-      const qty = Math.max(1, ticket.quantity || 1);
-      const calcTotalNewPrice = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((calcNewPrice * qty).toFixed(2));
-      const calcNetSaving = ticket.netSavingTHB !== undefined
-        ? ticket.netSavingTHB
-        : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0);
-      const calcSavingPercent = calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%';
+      const updatedPayload = this.buildMasterLogPayloadFromTicket(
+        ticket,
+        storageService.getPartMasters(),
+        storageService.getLifeStandards(),
+        storageService.getRegrindMasterStandards(),
+        storageService.getLineConfigs(),
+        storageService.getUsdExchangeRate()
+      );
 
-      let mappedStatus: any = 'WAITING REGRIND';
-      let inspectionRes: 'PASSED' | 'FAILED' | 'PENDING' | 'REWORK_REQUIRED' = 'PENDING';
-      let inspectionStat = 'PENDING';
-
-      if (ticket.status === 'COMPLETED') {
-        mappedStatus = 'READY TO USE';
-        inspectionRes = 'PASSED';
-        inspectionStat = 'PASSED';
-      } else if (ticket.status === 'READY') {
-        mappedStatus = 'READY TO USE';
-        inspectionRes = 'PENDING';
-        inspectionStat = 'AWAITING_QC';
-      } else if (ticket.status === 'IN_PROCESS') {
-        mappedStatus = 'REGRINDING';
-        inspectionRes = 'PENDING';
-        inspectionStat = 'IN_PROCESS';
-      } else if (ticket.status === 'SCRAP' || ticket.isScrapped) {
-        mappedStatus = 'SCRAP';
-        inspectionRes = 'FAILED';
-        inspectionStat = 'FAILED_SCRAPPED';
-      } else if (ticket.status === 'CANCELLED') {
-        mappedStatus = 'SCRAP';
-        inspectionRes = 'FAILED';
-        inspectionStat = 'CANCELLED';
-      } else if (ticket.status === 'POSTPONED') {
-        mappedStatus = 'HOLD';
-        inspectionRes = 'PENDING';
-        inspectionStat = 'POSTPONED';
-      } else if (ticket.isEmergency) {
-        mappedStatus = 'WAITING REGRIND';
-        inspectionRes = 'PENDING';
-        inspectionStat = 'EMERGENCY_URGENT';
+      const mergedRecord: any = matchedExisting
+        ? { ...matchedExisting, ...updatedPayload }
+        : { ...updatedPayload };
+      if (updatedPayload.completedDate === undefined) {
+        delete mergedRecord.completedDate;
+        delete mergedRecord.completionDate;
       }
 
-      const updatedPayload: any = {
-        id: ticket.id,
-        jobCode: ticket.jobCode,
-        workOrder: ticket.jobCode,
-        lineId: (ticket.lineId as ProductionLineId) || 'E1',
-        lineLastUsed: (ticket.lineId as ProductionLineId) || 'E1',
-        dieCode: ticket.dieCode || ticket.finDie || `FD-${ticket.lineId}-01`,
-        finDie: ticket.dieCode || ticket.finDie || `FD-${ticket.lineId}-01`,
-        partCode: ticket.partCode,
-        partName: ticket.partName,
-        drawingNo: pm?.drawingNumber || ticket.partCode,
-        drawingNumber: pm?.drawingNumber,
-        serialNumber: ticket.qrCode || `QR-${ticket.lineId}-${ticket.partCode}`,
-        partInstanceOrLot: ticket.qrCode || `LOT-${ticket.lineId}-01`,
-        quantity: ticket.quantity || 1,
-        previousLength: ticket.previousLengthMm ?? (ticket.nominalLengthMm ?? 70.0),
-        currentLength: ticket.lengthAfterGrindMm ?? (ticket.previousLengthMm ?? 69.80),
-        actualGrindingRemovedMm: ticket.grindDepthMm ?? 0.20,
-        mmRemovedThisCycle: ticket.grindDepthMm ?? 0.20,
-        regrindCountBefore: ticket.regrindCountBefore ?? 0,
-        regrindCountAfter: ticket.regrindCountAfter ?? 1,
-        regrindCycleCount: ticket.regrindCountAfter ?? 1,
-        remainingRegrindCount: (() => {
-          const maxCyc = ticket.maxRegrindAllowed ?? 4;
-          const cycAfter = ticket.regrindCountAfter ?? 1;
-          const cycRem = Math.max(0, maxCyc - cycAfter);
-          const curLen = ticket.lengthAfterGrindMm ?? ticket.previousLengthMm;
-          const minLen = ticket.minAllowedLengthMm;
-          const step = ticket.grindDepthMm ?? 0.1;
-          if (typeof curLen === 'number' && typeof minLen === 'number' && step > 0) {
-            if (Number(curLen.toFixed(3)) < Number(minLen.toFixed(3)) - 1e-4) return 0;
-            const dimRem = Math.floor((curLen - minLen) / step + 1e-6);
-            return Math.max(0, Math.min(cycRem, dimRem));
-          }
-          return cycRem;
-        })(),
-        maxAllowedCycles: ticket.maxRegrindAllowed ?? 4,
-        performedBy: ticket.assignedTechnician || 'Thanakorn Phonpayung',
-        technicianName: ticket.assignedTechnician || 'Thanakorn Phonpayung',
-        regrindDate: ticket.scheduledDate || new Date().toISOString().slice(0, 10),
-        completedDate: ticket.completedDate || ((ticket.status === 'READY' || ticket.status === 'COMPLETED') ? (ticket.updatedAt || new Date().toISOString()) : undefined),
-        timestamp: ticket.updatedAt || new Date().toISOString(),
-        defectReason: ticket.defectReason || 'NORMAL_WEAR',
-        laborTimeMinutes: calcLaborMinutes,
-        laborHours: ticket.laborHours || 1,
-        laborCostThb: calcLaborCost,
-        newPartPriceThb: calcNewPrice,
-        newPartPriceTotal: calcTotalNewPrice,
-        totalTrueCost: calcTotalCost,
-        sparePartsCost: calcSpareCost,
-        sparePartsUsed: ticket.sparePartsUsed || '',
-        netSavingThb: calcNetSaving,
-        netSavingTHB: calcNetSaving,
-        netSavingPct: calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0,
-        savingPercent: calcSavingPercent,
-        surfaceRoughnessRa: ticket.surfaceRoughnessRa || 0.12,
-        hardnessHrc: ticket.hardnessHrc || 62.0,
-        inspectionResult: inspectionRes,
-        inspectionStatus: inspectionStat,
-        note: ticket.remarks || ticket.defectNotes || (this.isEnglishMode() ? `Job ${ticket.jobCode}` : `ใบงาน ${ticket.jobCode}`),
-        remarks: ticket.remarks || ticket.defectNotes,
-        status: mappedStatus
-      };
-
-      if (recIdx !== -1) {
-        regrinds[recIdx] = {
-          ...regrinds[recIdx],
-          ...updatedPayload
-        };
-      } else {
-        regrinds.unshift(updatedPayload);
-      }
-
-      storageService.saveRegrindRecords(regrinds);
+      const sorted = this.sortMasterLogRecordsNewestFirst([mergedRecord, ...remaining]);
+      storageService.saveRegrindRecords(sorted);
     } catch (err) {
       console.warn('Failed to sync ticket to storageService regrinds:', err);
+    }
+  }
+
+  // Reconcile every ticket in the queue into Master Logs in a single batched write (only notifying if changed)
+  public syncAllQueueTicketsToMasterLogs(ticketsInput?: RegrindWorkTicket[]): void {
+    try {
+      const tickets = ticketsInput || this.getQueueTickets();
+      if (!tickets || tickets.length === 0) return;
+
+      const existingRecords = storageService.getRegrindRecords();
+      const ticketByJobCode = new Map<string, RegrindWorkTicket>();
+      const ticketById = new Map<string, RegrindWorkTicket>();
+      tickets.forEach(t => {
+        if (t.jobCode) ticketByJobCode.set(t.jobCode, t);
+        if (t.id) ticketById.set(t.id, t);
+      });
+
+      const partMasters = storageService.getPartMasters();
+      const lifeStandards = storageService.getLifeStandards();
+      const regrindStandards = storageService.getRegrindMasterStandards();
+      const lineConfigs = storageService.getLineConfigs();
+      const exchangeRate = storageService.getUsdExchangeRate();
+
+      // Deduplicate existing records strictly by canonical key (jobCode || workOrder || id)
+      const dedupedMap = new Map<string, any>();
+      existingRecords.forEach(r => {
+        const matchedTicket =
+          (r.jobCode ? ticketByJobCode.get(r.jobCode) : undefined) ||
+          (r.workOrder ? ticketByJobCode.get(r.workOrder) : undefined) ||
+          (r.id ? ticketById.get(r.id) : undefined);
+
+        const canonicalKey = matchedTicket
+          ? (matchedTicket.jobCode || matchedTicket.id)
+          : (r.jobCode || r.workOrder || r.id);
+
+        if (!canonicalKey) return;
+        const prev = dedupedMap.get(canonicalKey);
+        if (!prev) {
+          dedupedMap.set(canonicalKey, r);
+        } else {
+          const prevTs = new Date(prev.timestamp || prev.completedDate || 0).getTime() || 0;
+          const curTs = new Date(r.timestamp || r.completedDate || 0).getTime() || 0;
+          if (curTs >= prevTs) {
+            dedupedMap.set(canonicalKey, r);
+          }
+        }
+      });
+
+      // Merge every live Queue Ticket 1:1 into canonical map
+      tickets.forEach(ticket => {
+        const canonicalKey = ticket.jobCode || ticket.id;
+        if (!canonicalKey) return;
+        const payload = this.buildMasterLogPayloadFromTicket(
+          ticket,
+          partMasters,
+          lifeStandards,
+          regrindStandards,
+          lineConfigs,
+          exchangeRate
+        );
+        const cur = dedupedMap.get(canonicalKey);
+        const merged: any = cur ? { ...cur, ...payload } : { ...payload };
+        if (payload.completedDate === undefined) {
+          delete merged.completedDate;
+          delete merged.completionDate;
+        }
+        dedupedMap.set(canonicalKey, merged);
+      });
+
+      const nextRecords = this.sortMasterLogRecordsNewestFirst(Array.from(dedupedMap.values()));
+
+      let hasChanges = nextRecords.length !== existingRecords.length;
+      if (!hasChanges) {
+        for (let i = 0; i < nextRecords.length; i++) {
+          const a = existingRecords[i] as any;
+          const b = nextRecords[i] as any;
+          if (
+            !a ||
+            a.id !== b.id ||
+            a.jobCode !== b.jobCode ||
+            a.status !== b.status ||
+            Boolean(a.isEmergency) !== Boolean(b.isEmergency) ||
+            a.regrindDate !== b.regrindDate ||
+            a.completedDate !== b.completedDate ||
+            a.lineId !== b.lineId ||
+            a.quantity !== b.quantity ||
+            a.currentLength !== b.currentLength ||
+            a.performedBy !== b.performedBy ||
+            a.note !== b.note
+          ) {
+            hasChanges = true;
+            break;
+          }
+        }
+      }
+
+      if (hasChanges) {
+        storageService.saveRegrindRecords(nextRecords);
+      }
+    } catch (err) {
+      console.warn('Failed to reconcile queue tickets with Master Logs:', err);
     }
   }
 
@@ -736,6 +897,16 @@ class RegrindService {
     });
     const inactive = remaining.filter(t => t.status !== 'PENDING' && t.status !== 'IN_PROCESS' && t.status !== 'PAUSED');
     this.saveQueueTickets([...active, ...inactive]);
+
+    // Remove matching Master Log entry only if deleted before grinding started (preserve completed/ready/scrap/in-process audit logs)
+    const isUnstartedBeforeGrind =
+      target.status === 'PENDING' || target.status === 'POSTPONED' || target.status === 'PAUSED';
+    if (isUnstartedBeforeGrind) {
+      const filteredLogs = storageService.getRegrindRecords().filter(
+        r => r.id !== target.id && r.jobCode !== target.jobCode && r.workOrder !== target.jobCode
+      );
+      storageService.saveRegrindRecords(filteredLogs);
+    }
 
     return {
       success: true,
@@ -904,6 +1075,7 @@ class RegrindService {
 
     tickets[idx].status = 'IN_PROCESS';
     tickets[idx].isScrapped = false;
+    delete tickets[idx].completedDate;
     tickets[idx].assignedTechnician = technicianName;
     tickets[idx].inProcessDate = now.toISOString();
     tickets[idx].etaMinutes = etaMins;
@@ -1081,6 +1253,7 @@ class RegrindService {
     ticket.updatedAt = new Date().toISOString();
 
     this.saveQueueTickets(tickets);
+    this.syncTicketToMasterLogs(ticket);
 
     storageService.addAuditLog(
       'REGRIND',
@@ -1183,6 +1356,7 @@ class RegrindService {
       const ticket = tickets[idx];
       ticket.status = 'IN_PROCESS';
       ticket.isScrapped = false;
+      delete ticket.completedDate;
       ticket.updatedAt = new Date().toISOString();
       ticket.remarks = `${ticket.remarks ? ticket.remarks + ' | ' : ''}${isEn ? `Reopened (${effectiveReason})` : `เปิดงานซ่อมใหม่ (Reopened: ${effectiveReason})`}`;
 
@@ -1465,9 +1639,14 @@ class RegrindService {
     const year = new Date().getFullYear();
     let maxNum = 0;
     tickets.forEach(t => {
-      const match = t.id?.match(/RGD-\d{4}-(\d+)/);
-      if (match) {
-        const n = parseInt(match[1], 10);
+      const idMatch = t.id?.match(/RGD-\d{4}-(\d+)/);
+      if (idMatch) {
+        const n = parseInt(idMatch[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
+      const jcMatch = t.jobCode?.match(/JOB-RGD-\d{4}-(\d+)/);
+      if (jcMatch) {
+        const n = parseInt(jcMatch[1], 10);
         if (n > maxNum) maxNum = n;
       }
     });
@@ -1476,7 +1655,10 @@ class RegrindService {
     if (tickets.some(t => t.id === newId)) {
       newId = `RGD-${year}-${String(nextNum).padStart(4, '0')}-${Date.now().toString().slice(-4)}`;
     }
-    const jobCode = `JOB-RGD-${year}-${String(nextNum).padStart(3, '0')}`;
+    let jobCode = `JOB-RGD-${year}-${String(nextNum).padStart(3, '0')}`;
+    if (tickets.some(t => t.jobCode === jobCode)) {
+      jobCode = `JOB-RGD-${year}-${String(nextNum + 1).padStart(3, '0')}-${Date.now().toString().slice(-3)}`;
+    }
     const qrCode = data.qrCode || `QR-${data.lineId || 'E1'}-${Date.now().toString().slice(-4)}`;
 
     const nominal = data.nominalLengthMm ?? master?.nominalLengthMm ?? 70.00;
@@ -1493,6 +1675,8 @@ class RegrindService {
       partName: master?.partName || data.partName || 'Tooling Part',
       partCode: master?.partCode || data.partCode || 'TOOL-CUSTOM',
       lineId: data.lineId || 'E1',
+      dieCode: data.dieCode || data.finDie,
+      finDie: data.finDie || data.dieCode,
       stageName: data.stageName || 'Tooling Room',
       positionId: data.positionId || 'SHOP-01',
       picCategory: master?.picCategory || data.picCategory || 'burring_7',
@@ -1525,6 +1709,14 @@ class RegrindService {
       laborHours: data.laborHours !== undefined ? data.laborHours : 1.0,
       sparePartsUsed: data.sparePartsUsed || '',
       sparePartsCost: data.sparePartsCost !== undefined ? data.sparePartsCost : 0,
+      newPartPricePerUnit: data.newPartPricePerUnit,
+      newPartPriceTotal: data.newPartPriceTotal,
+      newPartPriceUsd: data.newPartPriceUsd,
+      totalTrueCost: data.totalTrueCost,
+      netSavingTHB: data.netSavingTHB,
+      netSavingPct: data.netSavingPct,
+      shotLifeMillion: data.shotLifeMillion,
+      supplier: data.supplier,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -1599,6 +1791,7 @@ class RegrindService {
 
     if (rolledOverCount > 0) {
       this.saveQueueTickets(updatedTickets);
+      this.syncAllQueueTicketsToMasterLogs(updatedTickets);
       storageService.addAuditLog(
         'REGRIND',
         `Midnight Auto-Rollover Executed: ${rolledOverCount} pending/in-process jobs updated to today with [Delayed] status tag`,

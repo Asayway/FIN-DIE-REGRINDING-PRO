@@ -1,5 +1,8 @@
 import * as XLSX from 'xlsx';
 import { ShotEntryRecord, ReplacementRecord, RegrindingRecord, LineActiveConfiguration } from '../types';
+import { storageService } from '../services/storageService';
+import { resolveCanonicalPartSpecs } from './partMasterUtils';
+import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from './statusHelper';
 
 /**
  * Utility to save an XLSX workbook as a downloadable Excel file
@@ -142,31 +145,117 @@ export function exportRegrindingHistoryExcel(
   lang?: string
 ) {
   const isEn = isEnExport(lang);
-  const data = records.map((rec, index) => {
-    const drawingNo = rec.drawingNo || rec.drawingNumber || (rec.partCode ? rec.partCode.replace(/^[A-Z0-9]+-/, '') : 'DWG-PB-001');
-    const qty = rec.quantity || 1;
-    const newSpec = rec.newSpecMm !== undefined ? rec.newSpecMm : 62.50;
-    const currentH = rec.previousLength !== undefined ? rec.previousLength : (rec.beforeGrindMm || 62.50);
-    const afterH = rec.currentLength !== undefined ? rec.currentLength : (rec.afterGrindMm || 62.40);
-    const scrapLimit = rec.scrapLimitMm !== undefined ? rec.scrapLimitMm : 61.00;
+  const partMasters = storageService.getPartMasters();
+  const partMasterMap = new Map<string, any>();
+  partMasters.forEach(p => partMasterMap.set(p.partCode, p));
+  const exchangeRate = storageService.getUsdExchangeRate();
 
-    const reasonLabel = rec.defectReason 
+  const headers: string[] = isEn
+    ? [
+        '#',
+        'Status',
+        'Job Code',
+        'Scheduled Date',
+        'Completed Date',
+        'Line',
+        'Die Code',
+        'Part Name',
+        'Drawing Code',
+        'Qty',
+        'New Spec',
+        'Before Grind',
+        'After Grind',
+        'Scrap Limit',
+        'Defect Reason',
+        'Grind Time (min)',
+        'Labor Cost',
+        'New Price',
+        'Net Saving',
+        'Saving %',
+        'Operator',
+        'Remarks'
+      ]
+    : [
+        '#',
+        'สถานะ',
+        'Job Code',
+        'วันที่ลงคิว',
+        'วันที่เจียรเสร็จสิ้น',
+        'ไลน์',
+        'แม่พิมพ์',
+        'ชื่อชิ้นงาน',
+        'Drawing Code',
+        'จำนวน',
+        'สเปคซื้อใหม่',
+        'ก่อนเจียร',
+        'หลังเจียร',
+        'ระยะ Min',
+        'สาเหตุ / Defect Reason',
+        'เวลาเจียร (นาที)',
+        'ค่าแรง',
+        'ราคาซื้อใหม่',
+        'ประหยัดสุทธิ',
+        'Saving %',
+        'ช่างเจียร',
+        'หมายเหตุ'
+      ];
+
+  const formatPlainNumber = (val: number): string => {
+    if (!Number.isFinite(val)) return '0';
+    return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(2)));
+  };
+
+  const rows: string[][] = records.map((rec, index) => {
+    const partMaster = partMasterMap.get(rec.partCode);
+    const canonicalPm = partMaster
+      ? resolveCanonicalPartSpecs(partMaster, {
+          lineId: rec.lineId,
+          exchangeRate
+        })
+      : undefined;
+
+    const statusMeta = getUnifiedStatusMeta(rec, lang);
+    const statusKey = resolveUnifiedStatusKey(rec);
+    const isFinished = statusKey === 'READY' || statusKey === 'COMPLETED' || statusKey === 'SCRAP';
+
+    const scheduledDate = rec.regrindDate || (rec as any).scheduledDate || (rec.timestamp ? rec.timestamp.substring(0, 10) : '-');
+    const completedDate =
+      isFinished && rec.completedDate
+        ? (rec.completedDate.length >= 10 ? rec.completedDate.substring(0, 10) : rec.completedDate)
+        : '-';
+
+    const lineText = rec.lineId || rec.lineLastUsed || 'E1';
+    const dieCodeText = rec.dieCode || rec.finDie || 'FD-E1-07';
+    const partNameText = rec.partName || '-';
+    const drawingNo =
+      rec.drawingNo ||
+      rec.drawingNumber ||
+      partMaster?.drawingNumber ||
+      (rec.partCode ? rec.partCode.replace(/^[A-Z0-9]+-/, '') : 'DWG-PB-001');
+
+    const qty = rec.quantity || 1;
+    const newSpec = rec.newSpecMm !== undefined ? rec.newSpecMm : (canonicalPm?.nominalLengthMm ?? 0);
+    const currentH = rec.previousLength !== undefined ? rec.previousLength : (rec.beforeGrindMm || newSpec);
+    const afterH = rec.currentLength !== undefined ? rec.currentLength : (rec.afterGrindMm || currentH);
+    const scrapLimit = rec.scrapLimitMm !== undefined ? rec.scrapLimitMm : (canonicalPm?.minAllowedLengthMm ?? 0);
+
+    const reasonLabel = rec.defectReason
       ? (isEn
           ? (rec.defectReason === 'NORMAL_WEAR' ? 'NORMAL WEAR'
             : rec.defectReason === 'BURR_EXCESSIVE' ? 'EXCESSIVE BURR'
-            : rec.defectReason === 'CHIPPED' ? 'CHIPPED'
+            : rec.defectReason === 'CHIPPED' ? 'CHIPPED EDGE'
             : rec.defectReason === 'GALLING_SCRATCHED' ? 'GALLING / SCRATCHED'
-            : rec.defectReason === 'OUT_OF_TOLERANCE' ? 'OUT OF TOLERANCE'
-            : rec.defectReason === 'BROKEN' ? 'BROKEN'
+            : rec.defectReason === 'OUT_OF_TOLERANCE' ? 'OUT OF SPEC (BELOW MIN)'
+            : rec.defectReason === 'BROKEN' ? 'BROKEN / DAMAGED'
             : rec.defectReason)
-          : (rec.defectReason === 'NORMAL_WEAR' ? 'NORMAL WEAR'
-            : rec.defectReason === 'BURR_EXCESSIVE' ? 'BURR EXCESSIVE'
-            : rec.defectReason === 'CHIPPED' ? 'CHIPPED'
-            : rec.defectReason === 'GALLING_SCRATCHED' ? 'GALLING SCRATCHED'
-            : rec.defectReason === 'OUT_OF_TOLERANCE' ? 'OUT OF TOLERANCE'
-            : rec.defectReason === 'BROKEN' ? 'BROKEN'
+          : (rec.defectReason === 'NORMAL_WEAR' ? 'NORMAL WEAR (สึกหรอปกติ)'
+            : rec.defectReason === 'BURR_EXCESSIVE' ? 'BURR EXCESSIVE (ครีบสูงเกิน)'
+            : rec.defectReason === 'CHIPPED' ? 'CHIPPED (คมบิ่น/กะเทาะ)'
+            : rec.defectReason === 'GALLING_SCRATCHED' ? 'GALLING (ผิวเป็นรอย/เศษติด)'
+            : rec.defectReason === 'OUT_OF_TOLERANCE' ? 'OUT OF SPEC (หลุดสเปค Min)'
+            : rec.defectReason === 'BROKEN' ? 'BROKEN (แตกหักชำรุด)'
             : rec.defectReason))
-      : 'NORMAL WEAR';
+      : (isEn ? 'NORMAL WEAR' : 'NORMAL WEAR (สึกหรอปกติ)');
 
     const laborMinutes = rec.laborTimeMinutes !== undefined
       ? rec.laborTimeMinutes
@@ -176,103 +265,103 @@ export function exportRegrindingHistoryExcel(
       ? rec.laborCostThb
       : Math.round((laborMinutes / 60) * 180);
 
-    const newPrice = rec.newPartPriceThb !== undefined ? rec.newPartPriceThb : 0;
+    const newPrice = rec.newPartPriceThb !== undefined
+      ? rec.newPartPriceThb
+      : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+
     const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
     const netSaving = rec.netSavingThb !== undefined
       ? rec.netSavingThb
       : (newPrice > 0 ? Math.max(0, newPrice - (laborCost + spareCost)) : 0);
 
-    const savingPct = rec.savingPercent !== undefined
-      ? (typeof rec.savingPercent === 'number' ? `${rec.savingPercent.toFixed(1)}%` : rec.savingPercent)
-      : (newPrice > 0 ? `${((netSaving / newPrice) * 100).toFixed(1)}%` : '0%');
+    const savingPctRaw = rec.savingPercent !== undefined
+      ? (typeof rec.savingPercent === 'number'
+          ? rec.savingPercent.toFixed(1)
+          : String(rec.savingPercent).replace(/%/g, '').trim())
+      : (newPrice > 0 ? ((netSaving / newPrice) * 100).toFixed(1) : '0');
 
     const operator = rec.performedBy || rec.technicianName || 'Thanakorn Phonpayung';
     const rawNote = rec.note || rec.remarks;
     const noteText = isEn
-      ? (rawNote && !/[\u0E00-\u0E7F]/.test(rawNote) ? rawNote : cleanEnglishNote(rawNote) !== '-' ? cleanEnglishNote(rawNote) : 'Sharpened with CBN #400 Wheel')
+      ? (rawNote && !/[\u0E00-\u0E7F]/.test(rawNote)
+          ? rawNote
+          : cleanEnglishNote(rawNote) !== '-'
+          ? cleanEnglishNote(rawNote)
+          : 'Sharpened with CBN #400 wheel')
       : (rawNote || 'ลับคมด้วยหิน CBN #400');
 
-    if (isEn) {
-      return {
-        'NO.': index + 1,
-        'STATUS': rec.status || 'READY TO USE',
-        'JOB CODE': rec.jobCode,
-        'DATE': rec.regrindDate || (rec.timestamp ? rec.timestamp.substring(0, 10) : 'N/A'),
-        'LINE': rec.lineId ? `LINE ${rec.lineId}` : 'ALL',
-        'DIE CODE': rec.dieCode || rec.finDie || 'FD-E1-07',
-        'PART NAME': rec.partName,
-        'DRAWING CODE': drawingNo,
-        'QTY (PCS)': qty,
-        'NEW SPEC HEIGHT (mm)': newSpec.toFixed(2),
-        'BEFORE GRIND (mm)': currentH.toFixed(2),
-        'AFTER GRIND (mm)': afterH.toFixed(2),
-        'SCRAP LIMIT (mm)': scrapLimit.toFixed(2),
-        'DEFECT REASON': reasonLabel,
-        'LABOR TIME (MIN)': laborMinutes,
-        'LABOR COST (THB)': laborCost,
-        'NEW PART PRICE (THB)': newPrice,
-        'NET SAVING (THB)': netSaving,
-        'SAVING %': savingPct,
-        'OPERATOR': operator,
-        'REMARKS': noteText
-      };
-    }
-
-    return {
-      'NO.': index + 1,
-      'สถานะ Status': rec.status || 'READY TO USE',
-      'Job Code': rec.jobCode,
-      'วันที่': rec.regrindDate || (rec.timestamp ? rec.timestamp.substring(0, 10) : 'N/A'),
-      'ไลน์': rec.lineId ? `LINE ${rec.lineId}` : 'ALL',
-      'แม่พิมพ์ CODE': rec.dieCode || rec.finDie || 'FD-E1-07',
-      'ชื่อชิ้นงาน': rec.partName,
-      'Drawing Code': drawingNo,
-      'จำนวนงานที่ส่งเจียร': `${qty} ชิ้น`,
-      'ระยะสเปคความสูง ซื้อใหม่ (mm)': newSpec.toFixed(2),
-      'ความสูง ปัจจุบัน (mm)': currentH.toFixed(2),
-      'ความสูง หลังเจียร (mm)': afterH.toFixed(2),
-      'ระยะ Min หรือระยะที่คัดทิ้ง (mm)': scrapLimit.toFixed(2),
-      'สาเหตุการส่งเจียร': reasonLabel,
-      'เวลาแรงงานเจียร (นาที)': `${laborMinutes} นาที`,
-      'ค่าแรงงาน labor cost (฿)': laborCost,
-      'ราคาซื้อชิ้นงานใหม่ (฿)': newPrice,
-      'ส่วนต่างที่ประหยัดได้ (฿)': netSaving,
-      'เปอร์เซ็น ที่ ประหยัด %': savingPct,
-      'ชื่อช่างผู้รับผิดชอบ': operator,
-      'หมายเหตุ /รายละเอียดเพิ่มเติม': noteText
-    };
+    return [
+      String(index + 1),
+      String(statusMeta.shortLabel || '-'),
+      String(rec.jobCode || 'N/A'),
+      String(scheduledDate),
+      String(completedDate),
+      String(lineText),
+      String(dieCodeText),
+      String(partNameText),
+      String(drawingNo),
+      String(qty),
+      newSpec.toFixed(2),
+      currentH.toFixed(2),
+      afterH.toFixed(2),
+      scrapLimit.toFixed(2),
+      String(reasonLabel),
+      String(laborMinutes),
+      formatPlainNumber(laborCost),
+      formatPlainNumber(newPrice),
+      formatPlainNumber(netSaving),
+      String(savingPctRaw),
+      String(operator),
+      String(noteText)
+    ];
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+  // Enforce pure plain-text cells across the entire sheet: no formulas, no background fills, no numeric/date coercion
+  Object.keys(worksheet).forEach(key => {
+    if (key.startsWith('!')) return;
+    const cell = worksheet[key] as XLSX.CellObject & { s?: unknown; F?: string };
+    if (!cell) return;
+    cell.t = 's';
+    cell.v = String(cell.v ?? '');
+    cell.z = '@';
+    delete cell.f;
+    delete cell.F;
+    delete cell.s;
+    delete cell.w;
+  });
+
   worksheet['!cols'] = [
-    { wch: 6 },  // NO.
-    { wch: 22 }, // STATUS
-    { wch: 20 }, // JOB CODE
-    { wch: 14 }, // DATE
-    { wch: 10 }, // LINE
-    { wch: 18 }, // DIE CODE
-    { wch: 24 }, // PART NAME
-    { wch: 18 }, // DRAWING CODE
-    { wch: 20 }, // QTY
-    { wch: 24 }, // NEW SPEC MM
-    { wch: 22 }, // CURRENT H MM
-    { wch: 22 }, // AFTER H MM
-    { wch: 26 }, // SCRAP LIMIT MM
-    { wch: 22 }, // REASON
-    { wch: 22 }, // LABOR MINUTES
-    { wch: 22 }, // LABOR COST
-    { wch: 22 }, // NEW PRICE
-    { wch: 24 }, // NET SAVING
-    { wch: 22 }, // SAVING %
-    { wch: 24 }, // OPERATOR
-    { wch: 30 }, // REMARKS
+    { wch: 6 },  // #
+    { wch: 20 }, // Status
+    { wch: 20 }, // Job Code
+    { wch: 14 }, // Scheduled Date
+    { wch: 16 }, // Completed Date
+    { wch: 10 }, // Line
+    { wch: 16 }, // Die Code
+    { wch: 28 }, // Part Name
+    { wch: 16 }, // Drawing Code
+    { wch: 10 }, // Qty
+    { wch: 14 }, // New Spec
+    { wch: 14 }, // Before Grind
+    { wch: 14 }, // After Grind
+    { wch: 14 }, // Scrap Limit
+    { wch: 26 }, // Defect Reason
+    { wch: 16 }, // Grind Time (min)
+    { wch: 14 }, // Labor Cost
+    { wch: 14 }, // New Price
+    { wch: 14 }, // Net Saving
+    { wch: 12 }, // Saving %
+    { wch: 24 }, // Operator
+    { wch: 32 }  // Remarks
   ];
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Unified Master Logs');
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Master Logs');
 
   const dateStr = new Date().toISOString().slice(0, 10);
-  saveWorkbookAsExcel(workbook, `FinDie_Unified_Master_Logs_${lineFilter}_${dateStr}.xlsx`);
+  saveWorkbookAsExcel(workbook, `HE_Regrinding_Pro_Master_Logs_${lineFilter}_${dateStr}.xlsx`);
 }
 
 /**

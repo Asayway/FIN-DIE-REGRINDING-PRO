@@ -581,10 +581,11 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="px-3 py-1.5 bg-[#1a1a1a] hover:bg-[#262626] text-slate-300 border border-[#666666] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold font-sans flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                  title={isEn ? 'Export Excel Report (.xlsx)' : 'ส่งออกรายงาน Excel (.xlsx)'}
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#00FF00]" />
-                  <span>Export Excel (.xlsx)</span>
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel</span>
                 </button>
                 <button
                   type="button"

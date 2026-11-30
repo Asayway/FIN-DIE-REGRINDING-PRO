@@ -5,15 +5,12 @@ import {
   DollarSign,
   AlertTriangle,
   CheckCircle2,
-  Tv,
   RefreshCw,
-  FileSpreadsheet,
   FileDown,
   Maximize2,
   Minimize2,
   Play,
   Pause,
-  X,
   ArrowUpRight,
   Trash2,
   Eye,
@@ -238,7 +235,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   const monthNamesShort = isEn ? EN_MONTHS_SHORT : THAI_MONTHS_SHORT;
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const nativeFullscreenEnteredRef = useRef<boolean>(false);
   const [isTvMode, setIsTvMode] = useState<boolean>(false);
   const [tvAutoRefresh, setTvAutoRefresh] = useState<boolean>(true);
   const [tvCountdown, setTvCountdown] = useState<number>(30);
@@ -306,21 +303,41 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      if (document.fullscreenElement) {
+        nativeFullscreenEnteredRef.current = true;
+      } else if (nativeFullscreenEnteredRef.current) {
+        nativeFullscreenEnteredRef.current = false;
+        setIsTvMode(false);
+      }
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  const toggleFullscreen = async () => {
+  const enterFullscreenMode = async () => {
+    setTvCountdown(30);
+    setIsTvMode(true);
     try {
       if (!document.fullscreenElement) {
-        await containerRef.current?.requestFullscreen?.();
-      } else {
+        await (containerRef.current?.requestFullscreen?.() ?? document.documentElement.requestFullscreen?.());
+        if (document.fullscreenElement) {
+          nativeFullscreenEnteredRef.current = true;
+        }
+      }
+    } catch {
+      // Ignore native fullscreen denial in restricted iframes; overlay remains full-viewport
+    }
+  };
+
+  const exitFullscreenMode = async () => {
+    nativeFullscreenEnteredRef.current = false;
+    setIsTvMode(false);
+    try {
+      if (document.fullscreenElement) {
         await document.exitFullscreen?.();
       }
     } catch {
-      // Ignore fullscreen denial in restricted iframes
+      // Ignore fullscreen exit errors
     }
   };
 
@@ -874,57 +891,6 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       dataTypeFilter: 'ALL'
     });
     refreshLiveData();
-  };
-
-  const handleExportCSV = () => {
-    const lines: string[] = [];
-    lines.push('FinDie Regrind Pro - Executive Dashboard Export');
-    lines.push(`Period,${filters.periodType},Line,${filters.lineId},Generated,${new Date().toISOString()}`);
-    lines.push('');
-    lines.push('=== SUMMARY SAVING (FROM REPAIR LOGS) ===');
-    lines.push(`Net Cost Saving (THB),${savingSummary.totalNetSaving.toFixed(2)}`);
-    lines.push(`Saving Percentage (%),${savingSummary.savingPct.toFixed(2)}%`);
-    lines.push(`New Part Equivalent Value (THB),${savingSummary.totalNewPurchaseAvoided.toFixed(2)}`);
-    lines.push(`Total Repair Cost (THB),${savingSummary.totalRepairCost.toFixed(2)}`);
-    lines.push(`Valid Repair Jobs,${savingSummary.validJobs}`);
-    lines.push(`Scrapped Jobs,${savingSummary.scrapJobs}`);
-    lines.push(`Scrap Value Loss (THB),${savingSummary.scrapNewValueLoss.toFixed(2)}`);
-    lines.push('');
-    lines.push('=== TOP 10 FREQUENTLY REPAIRED PARTS ===');
-    lines.push('Rank,PartCode,PartName,RepairJobs,Pieces,TotalSavingTHB');
-    top10RepairedParts.forEach((p, i) => {
-      lines.push(`${i + 1},"${p.partCode}","${p.partName}",${p.jobs},${p.pieces},${p.totalSaving.toFixed(2)}`);
-    });
-    lines.push('');
-    lines.push('=== TOP 10 FREQUENTLY SCRAPPED PARTS ===');
-    lines.push('Rank,PartCode,PartName,ScrapJobs,ScrapPieces,LostValueTHB,TopReason');
-    top10ScrappedParts.forEach((p, i) => {
-      lines.push(`${i + 1},"${p.partCode}","${p.partName}",${p.scrapJobs},${p.scrapPieces},${p.lostValueThb.toFixed(2)},"${p.topReason}"`);
-    });
-    lines.push('');
-    lines.push('=== TOP 10 DEFECT REASONS ===');
-    lines.push('Rank,ReasonCode,Label,Count,Percent');
-    top10DefectReasons.forEach((r, i) => {
-      lines.push(`${i + 1},"${r.reasonCode}","${r.label}",${r.count},${r.pct.toFixed(1)}%`);
-    });
-
-    const csv = '\uFEFF' + lines.join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `FinDie_Dashboard_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    setExportNotice(
-      isEn
-        ? 'Exported Cost Saving & Top 10 Summary (CSV) successfully.'
-        : 'ส่งออกรายงานสรุปผลประหยัดและ Top 10 (CSV) เรียบร้อยแล้ว'
-    );
-    setTimeout(() => setExportNotice(null), 3500);
   };
 
   const periodScopeDescription = useMemo(() => {
@@ -2027,11 +1993,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
           <button
             type="button"
-            onClick={() => setIsTvMode(true)}
+            onClick={enterFullscreenMode}
             className="h-7 px-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            title={isEn ? 'Enter Fullscreen View' : 'เปิดมุมมองเต็มจอ'}
           >
-            <Tv className="w-3.5 h-3.5" />
-            <span>TV View</span>
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Fullscreen' : 'เต็มจอ'}</span>
           </button>
 
           <button
@@ -2041,15 +2008,6 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           >
             <RefreshCw className="w-3 h-3" />
             <span>{isEn ? 'Reset' : 'รีเซ็ต'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="h-7 px-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <FileSpreadsheet className="w-3 h-3" />
-            <span>Excel / CSV</span>
           </button>
 
           <button
@@ -2067,14 +2025,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       {/* Main Content */}
       {renderCoreDashboard()}
 
-      {/* TV VIEW FULLSCREEN KIOSK MODAL */}
+      {/* UNIFIED FULLSCREEN VIEW MODAL */}
       {isTvMode && (
         <div className="fixed inset-0 z-50 bg-[#05080f] flex flex-col font-sans text-white p-2.5 sm:p-3 overflow-hidden">
           <div className="bg-[#0b101b] border border-cyan-500/30 rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0 mb-1.5">
             <div className="flex items-center gap-3">
-              <Tv className="w-5 h-5 text-cyan-400" />
+              <Maximize2 className="w-5 h-5 text-cyan-400" />
               <div>
-                <h2 className="text-sm font-bold text-white">FinDie Regrind Pro — Executive & Factory TV View</h2>
+                <h2 className="text-sm font-bold text-white">HE REGRINDING PRO — Executive & Factory Fullscreen View</h2>
                 <p className="text-[11px] text-slate-400">
                   {periodScopeDescription} · {isEn ? `Last updated ${lastRefreshTime}` : `อัปเดตล่าสุด ${lastRefreshTime}`}
                 </p>
@@ -2095,25 +2053,16 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
               <button
                 type="button"
-                onClick={toggleFullscreen}
-                className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-white/10 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                <span>{isFullscreen ? (isEn ? 'Exit Fullscreen' : 'ย่อหน้าจอ') : isEn ? 'Fullscreen' : 'เต็มจอ'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsTvMode(false)}
+                onClick={exitFullscreenMode}
                 className="px-3 py-1 bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-500/40 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <X className="w-4 h-4" />
-                <span>{isEn ? 'Close TV View' : 'ปิด TV View'}</span>
+                <Minimize2 className="w-4 h-4" />
+                <span>{isEn ? 'Exit Fullscreen' : 'ออกจากเต็มจอ'}</span>
               </button>
             </div>
           </div>
 
-          {/* COMPACT FILTER BAR FOR TV VIEW & FULLSCREEN */}
+          {/* COMPACT FILTER BAR FOR FULLSCREEN VIEW */}
           <div className="shrink-0 bg-[#0b101b] border border-white/10 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 mb-2">
             {renderFilterControls()}
 

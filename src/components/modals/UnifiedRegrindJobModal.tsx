@@ -717,6 +717,9 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     if (existingTicket) {
       const res = regrindService.updateQueueTicket(existingTicket.id, {
         lineId: resolvedLineId,
+        dieCode,
+        finDie: dieCode,
+        qrCode: serialOrLot || existingTicket.qrCode,
         partCode,
         partName,
         quantity: resolvedQty,
@@ -773,9 +776,12 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       return;
     }
 
-    // Case 2: Creating New Ticket
+    // Case 2: Creating New Ticket (syncTicketToMasterLogs keeps Master Logs 100% aligned)
     const createdTicket = regrindService.createManualTicket({
       lineId: resolvedLineId,
+      dieCode,
+      finDie: dieCode,
+      qrCode: serialOrLot,
       partCode,
       partName,
       quantity: resolvedQty,
@@ -827,44 +833,6 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         day,
         resolvedQty
       );
-      storageService.recordRegrind({
-        lineId: resolvedLineId,
-        lineLastUsed: resolvedLineId,
-        dieCode,
-        finDie: dieCode,
-        partCode,
-        partName,
-        partInstanceOrLot: serialOrLot,
-        quantity: resolvedQty,
-        previousLength: previousLengthMm,
-        currentLength: resultLengthMm,
-        actualGrindingRemovedMm: grindDepthMm,
-        mmRemovedThisCycle: grindDepthMm,
-        regrindCountBefore,
-        regrindCountAfter: nextCycle,
-        regrindCycleCount: nextCycle,
-        remainingRegrindCount: 0,
-        maxAllowedCycles: maxRegrindAllowed,
-        supplierOrInternalProcess: 'INTERNAL_TOOL_ROOM',
-        vendorName: 'Internal Fin Die Tool Room (In-House)',
-        workOrder: createdTicket.jobCode,
-        cost: 0,
-        newPartPriceThb: unitNewPrice,
-        newPartPriceTotal: totalNewPrice,
-        totalTrueCost: 0,
-        netSavingThb: 0,
-        netSavingTHB: 0,
-        netSavingPct: 0,
-        surfaceRoughnessRa: 0.2,
-        hardnessHrc: 60.0,
-        inspectionResult: 'FAILED',
-        inspectionStatus: 'FAILED_SCRAPPED',
-        performedBy: technician,
-        regrindDate: scheduledDate,
-        defectReason: resolvedDefectReason,
-        note: scrapReasonCalculated,
-        status: 'SCRAP'
-      });
       onSaved(
         isEnglish
           ? `❌ Scrapped ${createdTicket.jobCode} (${partName}) — at limit, QC bypassed`
@@ -872,7 +840,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         createdTicket
       );
     } else if (isStartImmediate) {
-      // Start Grinding Immediately upon creation
+      // Start Grinding Immediately upon creation (startGrinding calls syncTicketToMasterLogs)
       regrindService.startGrinding(createdTicket.id, technician, { etaMinutes: 30 });
       regrindService.incrementDailyMatrixCount(
         year,
@@ -882,49 +850,6 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         day,
         resolvedQty
       );
-      const calcLaborMinutes = Math.round(resolvedLaborHours * 60);
-      storageService.recordRegrind({
-        lineId: resolvedLineId,
-        lineLastUsed: resolvedLineId,
-        dieCode,
-        finDie: dieCode,
-        partCode,
-        partName,
-        partInstanceOrLot: serialOrLot,
-        quantity: resolvedQty,
-        previousLength: previousLengthMm,
-        currentLength: resultLengthMm,
-        actualGrindingRemovedMm: grindDepthMm,
-        mmRemovedThisCycle: grindDepthMm,
-        regrindCountBefore,
-        regrindCountAfter: nextCycle,
-        regrindCycleCount: nextCycle,
-        remainingRegrindCount: Math.max(0, maxRegrindAllowed - nextCycle),
-        maxAllowedCycles: maxRegrindAllowed,
-        supplierOrInternalProcess: 'INTERNAL_TOOL_ROOM',
-        vendorName: 'Internal Fin Die Tool Room (In-House)',
-        workOrder: createdTicket.jobCode,
-        cost: Math.round((calcLaborMinutes / 60) * 180) + (sparePartsCost || 0),
-        laborHours: resolvedLaborHours,
-        laborTimeMinutes: calcLaborMinutes,
-        sparePartsUsed,
-        sparePartsCost,
-        newPartPriceThb: unitNewPrice,
-        newPartPriceTotal: totalNewPrice,
-        totalTrueCost,
-        netSavingThb: netSaving,
-        netSavingTHB: netSaving,
-        netSavingPct,
-        surfaceRoughnessRa: 0.12,
-        hardnessHrc: 63.0,
-        inspectionResult: 'PENDING',
-        inspectionStatus: 'PENDING',
-        performedBy: technician,
-        regrindDate: scheduledDate,
-        defectReason: resolvedDefectReason,
-        note: remarks || (isEnglish ? `Started grinding immediately by ${technician}` : `เริ่มดำเนินการเจียรทันที (In-Process) โดยช่าง ${technician}`),
-        status: 'REGRINDING'
-      });
       const latest = regrindService.getQueueTickets().find(t => t.id === createdTicket.id);
       onSaved(
         isEnglish
@@ -941,49 +866,6 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         day,
         resolvedQty
       );
-      const calcLaborMinutes = Math.round(resolvedLaborHours * 60);
-      storageService.recordRegrind({
-        lineId: resolvedLineId,
-        lineLastUsed: resolvedLineId,
-        dieCode,
-        finDie: dieCode,
-        partCode,
-        partName,
-        partInstanceOrLot: serialOrLot,
-        quantity: resolvedQty,
-        previousLength: previousLengthMm,
-        currentLength: resultLengthMm,
-        actualGrindingRemovedMm: grindDepthMm,
-        mmRemovedThisCycle: grindDepthMm,
-        regrindCountBefore,
-        regrindCountAfter: nextCycle,
-        regrindCycleCount: nextCycle,
-        remainingRegrindCount: Math.max(0, maxRegrindAllowed - nextCycle),
-        maxAllowedCycles: maxRegrindAllowed,
-        supplierOrInternalProcess: 'INTERNAL_TOOL_ROOM',
-        vendorName: 'Internal Fin Die Tool Room (In-House)',
-        workOrder: createdTicket.jobCode,
-        cost: Math.round((calcLaborMinutes / 60) * 180) + (sparePartsCost || 0),
-        laborHours: resolvedLaborHours,
-        laborTimeMinutes: calcLaborMinutes,
-        sparePartsUsed,
-        sparePartsCost,
-        newPartPriceThb: unitNewPrice,
-        newPartPriceTotal: totalNewPrice,
-        totalTrueCost,
-        netSavingThb: netSaving,
-        netSavingTHB: netSaving,
-        netSavingPct,
-        surfaceRoughnessRa: 0.12,
-        hardnessHrc: 63.0,
-        inspectionResult: 'PENDING',
-        inspectionStatus: 'PENDING',
-        performedBy: technician,
-        regrindDate: scheduledDate,
-        defectReason: resolvedDefectReason,
-        note: remarks || (isEnglish ? `Queued for grinding (${scheduledDate})` : `ลงคิวงานเจียร กำหนดส่ง ${scheduledDate}`),
-        status: 'WAITING REGRIND'
-      });
       onSaved(
         isEmergency
           ? (isEnglish

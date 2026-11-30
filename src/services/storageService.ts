@@ -2944,14 +2944,14 @@ class StorageService {
     const isInspectionPassed = record.inspectionResult === 'PASSED' || record.isInspectionApproved;
     let computedStatus: RegrindPartStatus = record.status || 'WAITING REGRIND';
 
-    if (isUnderMin) {
+    if (isUnderMin || record.status === 'SCRAP') {
       computedStatus = 'SCRAP';
     } else if (regrindAfter >= maxCycles || dimRemaining === 0) {
       computedStatus = 'MAXIMUM REGRIND';
     } else if (isInspectionPassed) {
       computedStatus = 'READY TO USE';
-    } else {
-      computedStatus = 'HOLD';
+    } else if (!record.status) {
+      computedStatus = 'WAITING REGRIND';
     }
 
     const calcLaborMinutes = record.laborTimeMinutes !== undefined
