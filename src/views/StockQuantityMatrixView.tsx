@@ -536,9 +536,18 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
     }
   };
 
-  // Export Excel
+  // Export Excel (always queries latest live catalog + queue + issue ledger across all items)
   const handleExportExcel = () => {
-    exportPartRepairStockExcel(repairStockRows, LINE_COLUMNS, language);
+    const freshSummary = buildRepairStockRows({
+      partMasters: storageService.getPartMasters(),
+      queueTickets: regrindService.getQueueTickets(),
+      storedRepairStocks: storageService.getPartRepairStocks(),
+      lines: storageService.getLineConfigs(),
+      issueRecords: storageService.getRepairStockIssues(),
+      workpiecePhotos: storageService.getAllPartWorkpiecePhotos(),
+      isEditing: false
+    });
+    exportPartRepairStockExcel(freshSummary.rows, LINE_COLUMNS, language);
   };
 
   return (

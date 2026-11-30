@@ -740,81 +740,136 @@ export function exportInstallMatrixExcel(matrixRows: any[], lineColumns: any[], 
 
 /**
  * Export Stock Part Repair (สต็อกอะไหล่หมุนเวียนงานซ่อม) to Excel (.xlsx)
+ * - 1:1 headers and cell values matching the on-screen Stock Part Repair Matrix
+ * - Separate Part Name & Drawing No. columns
+ * - Pure plain-text cells only (no formulas, no background fills)
+ * - Single worksheet containing all live rows
  */
 export function exportPartRepairStockExcel(repairRows: any[], lineColumns: any[], lang?: string) {
   const isEn = isEnExport(lang);
-  const data = repairRows.map(row => {
-    const rowObj: Record<string, any> = isEn
-      ? {
-          'NO.': row.no,
-          'STAGE': row.stageName || '',
-          'PART CODE': row.partCode || '',
-          'PART NAME': row.partName || '',
-          'DRAWING NO.': row.drawingCode || '',
-          'READY TO ISSUE (EA)': row.readyToUseQty || 0,
-          'ISSUED TO PROD (EA)': row.issuedQty || 0,
-          'READY FOR QC (EA)': row.readyForQcQty || 0,
-          'GRINDING IN-PROCESS (EA)': row.inProcessQty || 0,
-          'QUEUED / AWAITING (EA)': row.awaitingRepairQty || 0,
-          'SCRAPPED (EA)': row.scrappedQty || 0,
-          'TOTAL POOL (EA)': row.totalCirculationQty || 0
-        }
-      : {
-          'NO.': row.no,
-          'STAGE (สเตจ)': row.stageName || '',
-          'PART CODE (รหัสพาร์ท)': row.partCode || '',
-          'PART NAME (ชื่อชิ้นส่วน)': row.partName || '',
-          'DRAWING NO. (เลขที่แบบ)': row.drawingCode || '',
-          'พร้อมเบิกใช้งาน (READY EA)': row.readyToUseQty || 0,
-          'เบิกใช้งานแล้ว (ISSUED EA)': row.issuedQty || 0,
-          'รอตรวจ QC (READY FOR QC EA)': row.readyForQcQty || 0,
-          'กำลังเจียร (IN-PROCESS EA)': row.inProcessQty || 0,
-          'รอส่งซ่อม/คิว (AWAITING EA)': row.awaitingRepairQty || 0,
-          'คัดทิ้ง (SCRAP EA)': row.scrappedQty || 0,
-          'รวมสต็อกหมุนเวียน (TOTAL POOL EA)': row.totalCirculationQty || 0
-        };
 
-    lineColumns.forEach((col: any) => {
-      rowObj[`READY LINE ${col.id} (${col.subName})`] = row.lineAllocations?.[col.id] || 0;
+  const headers = isEn
+    ? [
+        'No',
+        'Stage',
+        'Part Name',
+        'Drawing No.',
+        'Ready',
+        'Issued',
+        'Ready QC',
+        'Grinding',
+        'Queued',
+        'Scrap',
+        'Total Pool',
+        ...lineColumns.map((col: any) => `${col.id} (${col.subName})`),
+        'Safety Min',
+        'Status',
+        'Repair Notes'
+      ]
+    : [
+        'No',
+        'Stage',
+        'Part Name',
+        'Drawing No.',
+        'พร้อมเบิก',
+        'เบิกใช้แล้ว',
+        'รอตรวจ QC',
+        'กำลังเจียร',
+        'รอส่งซ่อม/คิว',
+        'คัดทิ้ง',
+        'รวมหมุนเวียน',
+        ...lineColumns.map((col: any) => `${col.id} (${col.subName})`),
+        'เกณฑ์สำรอง',
+        'สถานะความพร้อม',
+        'หมายเหตุงานซ่อม'
+      ];
+
+  const rows = repairRows.map((row, index) => {
+    const readyQty = Number(row.readyToUseQty ?? 0);
+    const issuedQty = Number(row.issuedQty ?? 0);
+    const readyForQcQty = Number(row.readyForQcQty ?? 0);
+    const inProcessQty = Number(row.inProcessQty ?? 0);
+    const awaitingRepairQty = Number(row.awaitingRepairQty ?? 0);
+    const scrappedQty = Number(row.scrappedQty ?? 0);
+    const totalCirculationQty = Number(row.totalCirculationQty ?? 0);
+    const safetyTarget = Number(row.safetyStockTarget ?? 0);
+
+    const isCriticalEmpty = Boolean(row.isCriticalEmpty ?? readyQty === 0);
+    const isBelowSafety = Boolean(row.isBelowSafety ?? readyQty < safetyTarget);
+
+    const statusText = isEn
+      ? isCriticalEmpty
+        ? 'Out of Ready Stock'
+        : isBelowSafety
+        ? 'Below Safety Stock'
+        : 'Normal Ready'
+      : isCriticalEmpty
+      ? 'หมดสต็อกพร้อมเบิก'
+      : isBelowSafety
+      ? 'ต่ำกว่าเกณฑ์สำรอง'
+      : 'พร้อมเบิกปกติ';
+
+    const lineValues = lineColumns.map((col: any) => {
+      const val = Number(row.lineAllocations?.[col.id] || 0);
+      return val > 0 ? String(val) : '-';
     });
 
-    if (isEn) {
-      rowObj['SAFETY TARGET (EA)'] = row.safetyStockTarget || 0;
-      rowObj['BUFFER STATUS'] = row.isBelowSafety
-        ? 'Below Safety Stock'
-        : row.readyToUseQty === 0
-        ? 'Out of Ready Stock'
-        : 'Normal / Ready';
-      rowObj['REMARKS'] = row.notes || '';
-    } else {
-      rowObj['SAFETY TARGET (เกณฑ์สำรอง EA)'] = row.safetyStockTarget || 0;
-      rowObj['BUFFER STATUS (สถานะความพร้อม)'] = row.isBelowSafety ? 'ต่ำกว่าเกณฑ์สำรอง' : (row.readyToUseQty === 0 ? 'หมดสต็อกพร้อมเบิก' : 'ปกติพร้อมเบิก');
-      rowObj['REMARKS (หมายเหตุงานซ่อม)'] = row.notes || '';
-    }
-    return rowObj;
+    const notesText = row.notes && String(row.notes).trim() ? String(row.notes).trim() : '-';
+
+    return [
+      String(row.no ?? index + 1),
+      String(row.stageName || '-'),
+      String(row.partName || '-'),
+      String(row.drawingCode || row.partCode || '-'),
+      String(readyQty),
+      String(issuedQty),
+      String(readyForQcQty),
+      String(inProcessQty),
+      String(awaitingRepairQty),
+      String(scrappedQty),
+      String(totalCirculationQty),
+      ...lineValues,
+      String(safetyTarget),
+      String(statusText),
+      notesText
+    ];
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+  // Enforce pure plain-text cells across the entire sheet: no formulas, no background fills, no numeric/date coercion
+  Object.keys(worksheet).forEach(key => {
+    if (key.startsWith('!')) return;
+    const cell = worksheet[key] as XLSX.CellObject & { s?: unknown; F?: string };
+    if (!cell) return;
+    cell.t = 's';
+    cell.v = String(cell.v ?? '');
+    cell.z = '@';
+    delete cell.f;
+    delete cell.F;
+    delete cell.s;
+    delete cell.w;
+  });
+
   const cols = [
-    { wch: 6 },  // NO.
-    { wch: 20 }, // STAGE
-    { wch: 16 }, // PART CODE
-    { wch: 28 }, // PART NAME
-    { wch: 18 }, // DRAWING NO.
-    { wch: 16 }, // READY
-    { wch: 16 }, // ISSUED
-    { wch: 16 }, // READY QC
-    { wch: 16 }, // IN-PROCESS
-    { wch: 18 }, // AWAITING
-    { wch: 14 }, // SCRAP
-    { wch: 20 }  // TOTAL POOL
+    { wch: 6 },  // No
+    { wch: 22 }, // Stage
+    { wch: 30 }, // Part Name
+    { wch: 18 }, // Drawing No.
+    { wch: 12 }, // Ready
+    { wch: 12 }, // Issued
+    { wch: 12 }, // Ready QC
+    { wch: 12 }, // Grinding
+    { wch: 14 }, // Queued
+    { wch: 10 }, // Scrap
+    { wch: 14 }  // Total Pool
   ];
   lineColumns.forEach(() => {
-    cols.push({ wch: 16 });
+    cols.push({ wch: 15 });
   });
-  cols.push({ wch: 16 }); // SAFETY
-  cols.push({ wch: 22 }); // STATUS
-  cols.push({ wch: 28 }); // REMARKS
+  cols.push({ wch: 14 }); // Safety Min
+  cols.push({ wch: 22 }); // Status
+  cols.push({ wch: 30 }); // Repair Notes
   worksheet['!cols'] = cols;
 
   const workbook = XLSX.utils.book_new();
