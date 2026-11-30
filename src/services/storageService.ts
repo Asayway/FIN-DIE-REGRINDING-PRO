@@ -1,5 +1,6 @@
 import { getMoldTypeForLine, getStagesForMoldType } from "../utils/moldMatrixUtils";
 import { cleanStageName, deriveLogicalStage, DEFAULT_STAGE_GROUPS, isPartMatchingInteractiveStage } from "../utils/stageUtils";
+import { resolveCanonicalPartSpecs } from "../utils/partMasterUtils";
 import {
   LineLiveMonitoringData,
   LineActiveConfiguration,
@@ -1074,6 +1075,65 @@ class StorageService {
       }
     } catch {
       // Ignore parse failure if any
+    }
+
+    // Synchronize PartMaster.installQty & applicableLines with updated line configs
+    try {
+      const partMasters = this.getPartMasters();
+      let pmChanged = false;
+      const cfgByLine = new Map(configs.map(c => [c.lineId, c]));
+      const lineKeys: Array<{ lineId: 'E1' | 'E2' | 'E3-1' | 'E3-2' | 'E3-3' | 'E4' | 'E5'; key: 'e1' | 'e2' | 'e3_1' | 'e3_2' | 'e3_3' | 'e4' | 'e5' }> = [
+        { lineId: 'E1', key: 'e1' },
+        { lineId: 'E2', key: 'e2' },
+        { lineId: 'E3-1', key: 'e3_1' },
+        { lineId: 'E3-2', key: 'e3_2' },
+        { lineId: 'E3-3', key: 'e3_3' },
+        { lineId: 'E4', key: 'e4' },
+        { lineId: 'E5', key: 'e5' }
+      ];
+
+      const syncedMasters = partMasters.map(pm => {
+        const currentInstall = { ...((pm as any).installQty || {}) };
+        const nextApplicable: string[] = [];
+        let totalQty = 0;
+
+        lineKeys.forEach(({ lineId, key }) => {
+          const cfg = cfgByLine.get(lineId);
+          const qtyFromCfg = cfg?.installedPartQuantities?.[pm.partCode];
+          const qty = typeof qtyFromCfg === 'number' && Number.isFinite(qtyFromCfg)
+            ? Math.max(0, qtyFromCfg)
+            : (typeof currentInstall[key] === 'number' ? Math.max(0, currentInstall[key]) : 0);
+
+          if (qty > 0) {
+            currentInstall[key] = qty;
+            nextApplicable.push(lineId);
+            totalQty += qty;
+          } else {
+            delete currentInstall[key];
+          }
+        });
+
+        currentInstall.totalQty = totalQty;
+        const prevApplicable = ((pm as any).applicableLines || []) as string[];
+        if (
+          JSON.stringify((pm as any).installQty || {}) !== JSON.stringify(currentInstall) ||
+          JSON.stringify(prevApplicable) !== JSON.stringify(nextApplicable)
+        ) {
+          pmChanged = true;
+          return {
+            ...pm,
+            installQty: currentInstall,
+            applicableLines: nextApplicable
+          };
+        }
+        return pm;
+      });
+
+      if (pmChanged) {
+        safeStorage.setItem(STORAGE_KEYS.PART_MASTERS, JSON.stringify(syncedMasters));
+      }
+    } catch {
+      // Ignore sync errors
     }
 
     this.addAuditLog('CONFIGURATION', `Updated ${configs.length} Line Active Configurations & Install Quantities`);
@@ -2901,19 +2961,30 @@ class StorageService {
       ? record.laborCostThb
       : Math.round((calcLaborMinutes / 60) * 180);
     
-    // Find part master price if available
+    // Find canonical Part Master price (returns 0 when unset — never synthetic 12,500)
     const partMasters = this.getPartMasters();
     const pm = partMasters.find(p => p.partCode === record.partCode || p.partName === record.partName);
+    const resolvedLine = (record.lineId as ProductionLineId) || (record.lineLastUsed as ProductionLineId) || 'E1';
+    const canonicalPm = pm
+      ? resolveCanonicalPartSpecs(pm, {
+          lineId: resolvedLine,
+          exchangeRate: this.getUsdExchangeRate()
+        })
+      : undefined;
     const calcNewPrice = record.newPartPriceThb !== undefined
       ? record.newPartPriceThb
-      : (pm?.unitCostThb || pm?.purchasePriceThb || 12500);
-    
+      : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+
     const calcSpareCost = record.sparePartsCost !== undefined ? Number(record.sparePartsCost) : 0;
+    const calcTotalPrice = record.newPartPriceTotal !== undefined
+      ? record.newPartPriceTotal
+      : Number((calcNewPrice * (record.quantity !== undefined ? record.quantity : 1)).toFixed(2));
+    const calcTotalCost = record.totalTrueCost !== undefined ? record.totalTrueCost : (calcLaborCost + calcSpareCost);
     const calcNetSaving = record.netSavingThb !== undefined
       ? record.netSavingThb
-      : Math.max(0, calcNewPrice - (calcLaborCost + calcSpareCost));
-    const calcSavingPercent = calcNewPrice > 0
-      ? ((calcNetSaving / calcNewPrice) * 100).toFixed(1) + '%'
+      : (calcTotalPrice > 0 ? Math.max(0, calcTotalPrice - calcTotalCost) : 0);
+    const calcSavingPercent = calcTotalPrice > 0
+      ? ((calcNetSaving / calcTotalPrice) * 100).toFixed(1) + '%'
       : '0%';
 
     const newRecord: RegrindingRecord = {
@@ -2942,7 +3013,11 @@ class StorageService {
       laborTimeMinutes: calcLaborMinutes,
       laborCostThb: calcLaborCost,
       newPartPriceThb: calcNewPrice,
+      newPartPriceTotal: calcTotalPrice,
+      totalTrueCost: record.totalTrueCost,
       netSavingThb: calcNetSaving,
+      netSavingTHB: record.netSavingTHB !== undefined ? record.netSavingTHB : calcNetSaving,
+      netSavingPct: record.netSavingPct,
       savingPercent: calcSavingPercent,
       regrindCountBefore: regrindBefore,
       regrindCountAfter: regrindAfter,
@@ -4320,6 +4395,11 @@ class StorageService {
 
   public updateSettings(settings: Partial<SystemSettings>): void {
     this.saveSettings(settings);
+  }
+
+  public getUsdExchangeRate(): number {
+    const rate = Number(this.getSettings().usdExchangeRate);
+    return Number.isFinite(rate) && rate > 0 ? rate : 35.0;
   }
 
   // ==========================================

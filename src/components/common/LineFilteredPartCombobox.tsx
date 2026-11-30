@@ -4,6 +4,11 @@ import { ProductionLineId, RegrindMasterStandard, LINE_INFO_MAP } from '../../ty
 import { storageService } from '../../services/storageService';
 import { regrindService } from '../../services/regrindService';
 import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  formatMillionShotsLabel,
+  isPartInstalledOnLineStrict,
+  resolveCanonicalPartSpecs
+} from '../../utils/partMasterUtils';
 
 export interface FilteredLinePartItem {
   partCode: string;
@@ -23,6 +28,12 @@ export interface FilteredLinePartItem {
   regrindAllowed: boolean;
   disposeAfterOneUse: boolean;
   isStandardRegrindTool: boolean;
+  installedQtyOnLine: number;
+  applicableLines: ProductionLineId[];
+  shotLifeMillion?: number;
+  purchasePriceThb: number;
+  purchasePriceUsd: number;
+  supplier: string;
 }
 
 const LINE_PREFIX_LIST = ['E3-1', 'E3-2', 'E3-3', 'E1', 'E2', 'E4', 'E5'];
@@ -86,6 +97,8 @@ export function getFilteredPartsForLine(
   const supportedTubes: string[] = getSupportedTubesForLine(lineId);
   const partMasters = storageService.getPartMasters();
   const lifeStandards = storageService.getLifeStandards();
+  const lineConfigs = storageService.getLineConfigs();
+  const exchangeRate = storageService.getUsdExchangeRate();
   const regrindStds = customStandards && customStandards.length > 0
     ? customStandards
     : storageService.getRegrindMasterStandards();
@@ -95,17 +108,12 @@ export function getFilteredPartsForLine(
   const normalizeKey = (name: string) => name.trim().toUpperCase().replace(/\s+/g, ' ');
 
   partMasters.forEach(pm => {
-    // Check if applicable for this line
-    const activeLines: string[] = pm.applicableLines || [];
-    const lineKey = lineId.toLowerCase().replace('-', '_');
-    const hasInstallInLine = pm.installQty && typeof (pm.installQty as any)[lineKey] === 'number' && (pm.installQty as any)[lineKey] > 0;
-    const isLineApplicable = activeLines.length === 0 || activeLines.includes(lineId) || hasInstallInLine;
+    // Strictly match 100% against Part Master installed lines / installQty
+    if (!isPartInstalledOnLineStrict(pm, lineId, lineConfigs)) {
+      return;
+    }
 
     const tube = pm.tubeSizeCompat === 'BOTH' ? 'ALL' : detectTubeSize(pm.partCode, pm.partName, pm.tubeSizeCompat);
-    const isTubeCompatible = tube === 'ALL' || supportedTubes.includes(tube);
-
-    if (!isLineApplicable && !isTubeCompatible) return;
-
     const key = normalizeKey(pm.partName);
     if (nameMap.has(key)) return;
 
@@ -122,68 +130,13 @@ export function getFilteredPartsForLine(
       rs.partName?.toUpperCase() === pm.partName?.toUpperCase()
     );
 
-    const isDie = pm.category === 'DIE' || pm.partName.toUpperCase().includes('DIE');
-    const isBlade = pm.category === 'BLADE' || pm.partName.toUpperCase().includes('BLADE');
-
-    const perGrindRaw = String(pm.regrindStandard?.perGrindMm ?? '').trim();
-    const totalGrindRaw = String(pm.regrindStandard?.totalGrindMm ?? '').trim();
-    const cyclesRaw = String(pm.regrindStandard?.regrindCycles ?? '').trim();
-    const noteRaw = String(pm.regrindStandard?.note ?? '').toLowerCase();
-
-    const isOneUseDispose =
-      pm.maintenanceType === 'DISPOSE' ||
-      perGrindRaw.toLowerCase().includes('dispose') ||
-      noteRaw.includes('dispose') ||
-      regrindStd?.disposeAfterOneUse === true;
-
-    const isDashNonRegrind =
-      perGrindRaw === '-' ||
-      totalGrindRaw === '-' ||
-      (cyclesRaw === '-' && !isOneUseDispose);
-
-    const isNonRegrindable = isOneUseDispose || isDashNonRegrind || (regrindStd?.regrindAllowed === false);
-
-    // Parse step numbers (supports ranges like "0.10 -0.15")
-    const stepTokens = extractNumericTokens(perGrindRaw);
-    const fallbackStep = regrindStd?.grindingAmountPerTimeMm ?? (isDie ? 0.20 : 0.10);
-    const grindMin = isNonRegrindable ? 0 : (stepTokens.length > 0 ? Math.min(...stepTokens) : fallbackStep);
-    const grindMax = isNonRegrindable ? 0 : (stepTokens.length > 0 ? Math.max(...stepTokens) : grindMin);
-
-    // Parse total grind allowance (strictly 0 when non-regrindable)
-    const parsedTotalGrind = isNonRegrindable ? 0 : parseFloat(totalGrindRaw);
-    const totalGrindNum = isNonRegrindable
-      ? 0
-      : (Number.isFinite(parsedTotalGrind) && parsedTotalGrind > 0
-          ? parsedTotalGrind
-          : (regrindStd?.totalGrindingAllowanceMm ?? (isDie ? 1.50 : 1.50)));
-
-    // Nominal & Scrap Limit length strictly derived from PartMaster (L_0 - Total = L_min)
-    const pmNewSpec = typeof pm.newSpecMm === 'number' && pm.newSpecMm >= 0 ? pm.newSpecMm : undefined;
-    const pmScrapLimit = typeof pm.scrapLimitMm === 'number' && pm.scrapLimitMm >= 0 ? pm.scrapLimitMm : undefined;
-    const nominalLength = pmNewSpec !== undefined
-      ? pmNewSpec
-      : (lifeStd?.newSpecMm ?? regrindStd?.nominalLengthMm ?? (isDashNonRegrind ? 0 : isDie ? 45.00 : isBlade ? 120.00 : 70.00));
-
-    const minAllowedLength = pmScrapLimit !== undefined
-      ? pmScrapLimit
-      : (lifeStd?.scrapLimitMm ?? regrindStd?.minAllowedLengthMm ?? Math.max(0, Number((nominalLength - totalGrindNum).toFixed(3))));
-
-    const effectiveTotalGrind = isNonRegrindable
-      ? 0
-      : (nominalLength > minAllowedLength
-          ? Number((nominalLength - minAllowedLength).toFixed(3))
-          : totalGrindNum);
-
-    // Parse maxCycles using upper bound of range (e.g., "7-9 time" -> 9, "14-15 time" -> 15)
-    const cycleTokens = extractNumericTokens(cyclesRaw);
-    const derivedMaxCycles = (!isNonRegrindable && grindMin > 0 && effectiveTotalGrind > 0)
-      ? Math.floor(effectiveTotalGrind / grindMin + 1e-6)
-      : 0;
-    const maxCyclesNum = isNonRegrindable
-      ? 0
-      : (cycleTokens.length > 0
-          ? Math.max(...cycleTokens)
-          : (regrindStd?.maxRegrindCount || derivedMaxCycles || 5));
+    const canonical = resolveCanonicalPartSpecs(pm, {
+      lineId,
+      lifeStd,
+      regrindStd,
+      lineConfigs,
+      exchangeRate
+    });
 
     nameMap.set(key, {
       partCode: pm.partCode,
@@ -192,17 +145,23 @@ export function getFilteredPartsForLine(
       tubeSizeCompat: tube === 'ALL' ? ((supportedTubes[0] as any) || 'ALL') : tube,
       category: pm.category || 'PUNCH',
       partTypeLabel: getPartTypeLabel(pm.partName, pm.partCode),
-      nominalLengthMm: nominalLength,
-      grindingAmountPerTimeMm: grindMin,
-      grindMinMm: grindMin,
-      grindMaxMm: grindMax,
-      totalGrindingAllowanceMm: effectiveTotalGrind,
-      minAllowedLengthMm: minAllowedLength,
-      maxRegrindCount: maxCyclesNum,
-      regrindCyclesLabel: cyclesRaw || (maxCyclesNum > 0 ? `${maxCyclesNum} time` : '-'),
-      regrindAllowed: !isNonRegrindable,
-      disposeAfterOneUse: isOneUseDispose,
-      isStandardRegrindTool: true
+      nominalLengthMm: canonical.nominalLengthMm,
+      grindingAmountPerTimeMm: canonical.grindMinMm,
+      grindMinMm: canonical.grindMinMm,
+      grindMaxMm: canonical.grindMaxMm,
+      totalGrindingAllowanceMm: canonical.totalGrindingAllowanceMm,
+      minAllowedLengthMm: canonical.minAllowedLengthMm,
+      maxRegrindCount: canonical.maxRegrindCount,
+      regrindCyclesLabel: canonical.regrindCyclesLabel,
+      regrindAllowed: canonical.regrindAllowed,
+      disposeAfterOneUse: canonical.disposeAfterOneUse,
+      isStandardRegrindTool: true,
+      installedQtyOnLine: canonical.installedQtyOnLine,
+      applicableLines: canonical.applicableLines,
+      shotLifeMillion: canonical.shotLifeMillion,
+      purchasePriceThb: canonical.purchasePriceThb,
+      purchasePriceUsd: canonical.purchasePriceUsd,
+      supplier: canonical.supplier
     });
   });
 
@@ -249,11 +208,16 @@ export const LineFilteredPartCombobox: React.FC<LineFilteredPartComboboxProps> =
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const [storageSyncRev, setStorageSyncRev] = useState(0);
+  useEffect(() => {
+    return storageService.subscribe(() => setStorageSyncRev(v => v + 1));
+  }, []);
+
   // Strictly filtered parts for selected lineId (empty if no line chosen yet)
   const lineParts = useMemo(() => {
     if (!lineId) return [];
     return getFilteredPartsForLine(lineId, standards);
-  }, [lineId, standards]);
+  }, [lineId, standards, storageSyncRev]);
 
   // Currently selected part object
   const currentSelectedPart = useMemo(() => {
@@ -275,6 +239,9 @@ export const LineFilteredPartCombobox: React.FC<LineFilteredPartComboboxProps> =
     );
 
     if (!stillValid) {
+      if (allowEmptySelection) {
+        return;
+      }
       const baseKeyword = (selectedPartName || selectedPartCode || '')
         .replace(/Ø\s*(9\.52|7|5)/gi, '')
         .replace(/FD-P[579]-/gi, '')
@@ -566,8 +533,12 @@ export const LineFilteredPartCombobox: React.FC<LineFilteredPartComboboxProps> =
                       <span className="font-bold text-xs text-white truncate">
                         {item.partName}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono text-[10.5px] font-bold shrink-0 border border-white/10">
-                        LINE {item.lineId}
+                      <span className="text-[10.5px] font-mono text-slate-400 shrink-0 tabular-nums">
+                        {item.installedQtyOnLine > 0 ? `${item.installedQtyOnLine} EA` : '—'}
+                        <span className="mx-1 text-slate-600">·</span>
+                        {formatMillionShotsLabel(item.shotLifeMillion)}
+                        <span className="mx-1 text-slate-600">·</span>
+                        <span className="text-cyan-300 font-bold">LINE {item.lineId}</span>
                       </span>
                     </div>
 

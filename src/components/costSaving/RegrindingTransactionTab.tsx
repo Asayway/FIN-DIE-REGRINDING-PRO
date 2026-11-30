@@ -24,6 +24,7 @@ import {
 import { ProductionLineId } from '../../types';
 import { TransactionModal } from './TransactionModal';
 import { costSavingService } from '../../services/costSavingService';
+import { storageService } from '../../services/storageService';
 
 interface RegrindingTransactionTabProps {
   transactions?: RegrindingTransactionItem[];
@@ -201,7 +202,8 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
               {filtered.length > 0 ? (
                 filtered.map((t, idx) => {
                   const partMaster = costSavingService.getPartCostMasterByPartNo(t.partNo);
-                  const purchasePriceUsd = partMaster?.purchasePriceUsd || (t.newPurchaseEquivalentCost / 35);
+                  const usdRate = storageService.getUsdExchangeRate();
+                  const purchasePriceUsd = partMaster?.purchasePriceUsd || (t.newPurchaseEquivalentCost / usdRate);
                   
                   return (
                     <tr key={`${t.id}-${idx}`} className="hover:bg-white/[0.03] transition-colors">

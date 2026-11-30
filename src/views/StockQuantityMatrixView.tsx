@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Search, 
   Save, 
@@ -29,6 +29,7 @@ import { regrindService } from '../services/regrindService';
 import { RegrindWorkTicket } from '../types/regrind';
 import { useLanguage } from '../i18n';
 import { StageManagementModal } from '../components/common/StageManagementModal';
+import { TableHorizontalScrollToolbar, TableSectionTarget } from '../components/common/TableHorizontalScrollToolbar';
 import { exportPartRepairStockExcel } from '../utils/excelExport';
 import { DEFAULT_STAGE_GROUPS, deriveLogicalStage, sortStagesInOrder } from '../utils/stageUtils';
 
@@ -58,6 +59,25 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
 }) => {
   const { language } = useLanguage();
   const isEn = language === 'EN' || language === 'DUAL';
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const tableElRef = useRef<HTMLTableElement>(null);
+  const sec1Ref = useRef<HTMLTableCellElement>(null);
+  const sec2Ref = useRef<HTMLTableCellElement>(null);
+  const sec3Ref = useRef<HTMLTableCellElement>(null);
+  const sec4Ref = useRef<HTMLTableCellElement>(null);
+  const sec5Ref = useRef<HTMLTableCellElement>(null);
+
+  const scrollSections = useMemo<TableSectionTarget[]>(
+    () => [
+      { id: 'sec1', label: isEn ? '1. Part Info' : '1. ชิ้นส่วน', thRef: sec1Ref },
+      { id: 'sec2', label: isEn ? '2. Repair Status' : '2. สถานะซ่อม (3 ช่อง)', thRef: sec2Ref },
+      { id: 'sec3', label: isEn ? '3. Line Allocation' : '3. สต็อกแยกไลน์', thRef: sec3Ref },
+      { id: 'sec4', label: isEn ? '4. Safety Buffer' : '4. เกณฑ์สำรอง', thRef: sec4Ref },
+      { id: 'sec5', label: isEn ? '5. Remarks' : '5. หมายเหตุ', thRef: sec5Ref }
+    ],
+    [isEn]
+  );
+
   const [lines, setLines] = useState<LineActiveConfiguration[]>([]);
   const [partMasters, setPartMasters] = useState<PartMaster[]>([]);
   const [queueTickets, setQueueTickets] = useState<RegrindWorkTicket[]>([]);
@@ -710,9 +730,22 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
           </div>
         </div>
 
+        {/* Top Synchronized Horizontal Scrollbar + Arrow & Section Quick-Jump Bar */}
+        <TableHorizontalScrollToolbar
+          scrollContainerRef={tableScrollRef}
+          tableRef={tableElRef}
+          sections={scrollSections}
+          accentColor="emerald"
+          isEn={isEn}
+        />
+
         {/* Scrollable Container with Sticky Table Headers */}
-        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-270px)] scrollbar-thin relative">
+        <div
+          ref={tableScrollRef}
+          className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-270px)] scrollbar-thin relative custom-scrollbar"
+        >
           <table 
+            ref={tableElRef}
             className="w-full text-left text-xs font-mono min-w-full" 
             style={{ borderCollapse: 'separate', borderSpacing: 0 }}
           >
@@ -721,30 +754,35 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
               {/* Row 1 Header: Main Divisions (Sticky top-0) */}
               <tr className="text-white select-none">
                 <th 
+                  ref={sec1Ref}
                   colSpan={4} 
                   className="sticky top-0 z-20 bg-[#283244] text-white font-black py-1.5 px-2 border-b border-r border-[#475569] text-left uppercase tracking-wider text-[11px] shadow-xs"
                 >
                   1. PART IDENTIFICATION & SPEC
                 </th>
                 <th 
+                  ref={sec2Ref}
                   colSpan={4} 
                   className="sticky top-0 z-20 bg-[#1e2a38] text-cyan-300 font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
                   {isEn ? '2. REPAIRED PART STATUS (3 CIRCULATION STATES)' : '2. REPAIRED PART STATUS (สต็อกงานซ่อมแยก 3 สถานะ)'}
                 </th>
                 <th 
+                  ref={sec3Ref}
                   colSpan={7} 
                   className="sticky top-0 z-20 bg-[#1e3428] text-[#00FF7F] font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
                   3. READY STOCK BY LINE ALLOCATION (EA)
                 </th>
                 <th 
+                  ref={sec4Ref}
                   colSpan={2} 
                   className="sticky top-0 z-20 bg-[#352a1e] text-amber-300 font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
                   4. SAFETY BUFFER & STATUS
                 </th>
                 <th 
+                  ref={sec5Ref}
                   colSpan={2} 
                   className="sticky top-0 z-20 bg-[#283244] text-[#FFCC00] font-black py-1.5 px-2 border-b border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs min-w-[170px]"
                 >

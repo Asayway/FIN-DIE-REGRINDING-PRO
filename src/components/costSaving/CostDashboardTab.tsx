@@ -48,6 +48,7 @@ import {
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { resolveUnifiedStatusKey, CanonicalStatusKey } from '../../utils/statusHelper';
+import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { exportManagementReportPDF } from '../../utils/managementReportPdf';
 import { useLanguage } from '../../i18n';
 
@@ -194,23 +195,29 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
       : Math.round((laborMinutes / 60) * 180);
   const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
   const repairCost =
-    rec.totalTrueCost !== undefined && Number(rec.totalTrueCost) > 0
+    rec.totalTrueCost !== undefined
       ? Number(rec.totalTrueCost)
       : laborCost + spareCost;
 
-  const fallbackUnitPrice = partMaster?.unitCostThb || partMaster?.purchasePriceThb || 12500;
+  const canonicalUnitPrice = partMaster
+    ? resolveCanonicalPartSpecs(partMaster, {
+        lineId: rec.lineId,
+        exchangeRate: storageService.getUsdExchangeRate()
+      }).purchasePriceThb
+    : 0;
+
   const newPrice =
-    rec.newPartPriceTotal !== undefined && Number(rec.newPartPriceTotal) > 0
+    rec.newPartPriceTotal !== undefined
       ? Number(rec.newPartPriceTotal)
-      : rec.newPartPriceThb !== undefined && Number(rec.newPartPriceThb) > 0
+      : rec.newPartPriceThb !== undefined
       ? Number(rec.newPartPriceThb)
-      : fallbackUnitPrice;
+      : Number((canonicalUnitPrice * qty).toFixed(2));
 
   const explicitSaving = rec.netSavingTHB ?? rec.netSavingThb;
   const netSaving =
     explicitSaving !== undefined
       ? Math.max(0, Number(explicitSaving))
-      : Math.max(0, newPrice - repairCost);
+      : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
 
   return {
     qty,

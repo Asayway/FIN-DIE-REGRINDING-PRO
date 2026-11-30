@@ -184,7 +184,17 @@ export interface RegrindWorkTicket {
   laborHours?: number;
   sparePartsUsed?: string;
   sparePartsCost?: number;
-  
+
+  // Canonical Part Master & True Cost Financial Snapshot
+  newPartPricePerUnit?: number;
+  newPartPriceTotal?: number;
+  newPartPriceUsd?: number;
+  totalTrueCost?: number;
+  netSavingTHB?: number;
+  netSavingPct?: number;
+  shotLifeMillion?: number;
+  supplier?: string;
+
   remarks?: string;
   createdAt: string;
   updatedAt: string;

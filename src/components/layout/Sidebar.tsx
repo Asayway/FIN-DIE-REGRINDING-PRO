@@ -199,7 +199,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Footer info */}
         {!collapsed && (
           <div className="p-2.5 border-t border-white/10 text-[10px] text-slate-400 text-center font-mono">
-            FIN DIE REGRIND PRO v2.4
+            HE REGRINDING PRO
           </div>
         )}
       </aside>

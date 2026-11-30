@@ -176,11 +176,11 @@ export function exportRegrindingHistoryExcel(
       ? rec.laborCostThb
       : Math.round((laborMinutes / 60) * 180);
 
-    const newPrice = rec.newPartPriceThb !== undefined ? rec.newPartPriceThb : 12500;
+    const newPrice = rec.newPartPriceThb !== undefined ? rec.newPartPriceThb : 0;
     const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
     const netSaving = rec.netSavingThb !== undefined
       ? rec.netSavingThb
-      : Math.max(0, newPrice - (laborCost + spareCost));
+      : (newPrice > 0 ? Math.max(0, newPrice - (laborCost + spareCost)) : 0);
 
     const savingPct = rec.savingPercent !== undefined
       ? (typeof rec.savingPercent === 'number' ? `${rec.savingPercent.toFixed(1)}%` : rec.savingPercent)

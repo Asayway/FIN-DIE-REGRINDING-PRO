@@ -20,6 +20,7 @@ import { DateRangeFilter, isDateInSelectedRange } from '../../components/common/
 import { exportRegrindingHistoryExcel } from '../../utils/excelExport';
 import { UnifiedRegrindJobModal } from '../../components/modals/UnifiedRegrindJobModal';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from '../../utils/statusHelper';
+import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { useLanguage } from '../../i18n';
 
 export interface UnifiedMasterLogsViewProps {
@@ -499,14 +500,20 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
               ) : (
                 filteredHistory.slice(0, tablePageSize).map((rec, idx) => {
                   const partMaster = partMasterMap.get(rec.partCode);
+                  const canonicalPm = partMaster
+                    ? resolveCanonicalPartSpecs(partMaster, {
+                        lineId: rec.lineId,
+                        exchangeRate: storageService.getUsdExchangeRate()
+                      })
+                    : undefined;
                   
                   // Calculations for 20 fields
                   const drawingNo = rec.drawingNo || rec.drawingNumber || partMaster?.drawingNumber || (rec.partCode ? rec.partCode.replace(/^[A-Z0-9]+-/, '') : 'DWG-PB-001');
                   const qty = rec.quantity || 1;
-                  const newSpec = rec.newSpecMm !== undefined ? rec.newSpecMm : (partMaster?.newSpecMm || 62.50);
-                  const currentH = rec.previousLength !== undefined ? rec.previousLength : (rec.beforeGrindMm || 62.50);
-                  const afterH = rec.currentLength !== undefined ? rec.currentLength : (rec.afterGrindMm || 62.40);
-                  const scrapLimit = rec.scrapLimitMm !== undefined ? rec.scrapLimitMm : (partMaster?.scrapLimitMm || 61.00);
+                  const newSpec = rec.newSpecMm !== undefined ? rec.newSpecMm : (canonicalPm?.nominalLengthMm ?? 0);
+                  const currentH = rec.previousLength !== undefined ? rec.previousLength : (rec.beforeGrindMm || newSpec);
+                  const afterH = rec.currentLength !== undefined ? rec.currentLength : (rec.afterGrindMm || currentH);
+                  const scrapLimit = rec.scrapLimitMm !== undefined ? rec.scrapLimitMm : (canonicalPm?.minAllowedLengthMm ?? 0);
                   
                   const reasonLabel = rec.defectReason
                     ? (isEnglish
@@ -536,12 +543,12 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
                   const newPrice = rec.newPartPriceThb !== undefined
                     ? rec.newPartPriceThb
-                    : (partMaster?.unitCostThb || partMaster?.purchasePriceThb || 12500);
+                    : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
 
                   const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
                   const netSaving = rec.netSavingThb !== undefined
                     ? rec.netSavingThb
-                    : Math.max(0, newPrice - (laborCost + spareCost));
+                    : (newPrice > 0 ? Math.max(0, newPrice - (laborCost + spareCost)) : 0);
 
                   const savingPct = rec.savingPercent !== undefined
                     ? (typeof rec.savingPercent === 'number' ? `${rec.savingPercent.toFixed(1)}%` : rec.savingPercent)

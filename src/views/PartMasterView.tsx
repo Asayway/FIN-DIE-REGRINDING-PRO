@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Database,
   Search,
@@ -46,8 +46,15 @@ import { DeleteConfirmationModal } from '../components/common/DeleteConfirmation
 import { StageManagementModal } from '../components/common/StageManagementModal';
 import { PartRegrindLadderModal } from '../components/common/Part3DBlueprintModal';
 import { PartQrLabelModal } from '../components/common/PartQrLabelModal';
+import { TableHorizontalScrollToolbar, TableSectionTarget } from '../components/common/TableHorizontalScrollToolbar';
 import { exportPartMasterExcel } from '../utils/excelExport';
 import { DEFAULT_STAGE_GROUPS, deriveLogicalStage, sortStagesInOrder } from '../utils/stageUtils';
+import {
+  normalizeToMillion,
+  millionToShots,
+  getPartDefaultSpecs,
+  calculateRegrindMatrix
+} from '../utils/partMasterUtils';
 import { useLanguage } from '../i18n';
 
 export interface UnifiedPartMasterRow {
@@ -96,190 +103,40 @@ export interface UnifiedPartMasterRow {
 
 export const USD_EXCHANGE_RATE = 35.0;
 
-export const normalizeToMillion = (val: any): number | undefined => {
-  if (val === undefined || val === null || val === '' || val === '-') return undefined;
-  const num = typeof val === 'number' ? val : parseFloat(String(val).replace(/,/g, ''));
-  if (isNaN(num) || num <= 0) return undefined;
-  if (num >= 10000) {
-    return Number((num / 1_000_000).toFixed(4));
-  }
-  return num;
-};
-
-export const millionToShots = (val: any): number => {
-  const num = typeof val === 'number' ? val : parseFloat(String(val).replace(/,/g, '')) || 0;
-  if (num >= 10000) return Math.round(num);
-  return Math.round(num * 1_000_000);
-};
-
-export const getPartDefaultSpecs = (partName: string) => {
-  const upper = partName.toUpperCase();
-  if (upper.includes('PIERCE PUNCH')) {
-    return {
-      newSpecMm: 46.20,
-      scrapLimitMm: 44.80,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.40',
-      maxCycles: '12-13 time' as number | string,
-      note: 'Change every 10 -15 Day (เปลี่ยนทุกๆ 10-15 วัน)'
-    };
-  }
-  if (upper.includes('BURRING') && upper.includes('WIDE LOWER')) {
-    return {
-      newSpecMm: 28.00,
-      scrapLimitMm: 26.50,
-      perGrindMm: '0.10 -0.15',
-      totalGrindMm: '1.50',
-      maxCycles: '7-9 time' as number | string,
-      note: 'Change every 10 -15 Day (เปลี่ยนทุกๆ 10-15 วัน)'
-    };
-  }
-  if (upper.includes('BURRING PUNCH')) {
-    return {
-      newSpecMm: 62.50,
-      scrapLimitMm: 61.00,
-      perGrindMm: '0.10 -0.15',
-      totalGrindMm: '1.50',
-      maxCycles: '7-9 time' as number | string,
-      note: 'Change every 10 -15 Day (เปลี่ยนทุกๆ 10-15 วัน)'
-    };
-  }
-  if (upper.includes('IRONING') || upper.includes('BUCKING')) {
-    return {
-      newSpecMm: 35.00,
-      scrapLimitMm: 33.50,
-      perGrindMm: 'Dispose of after 1 use',
-      totalGrindMm: '-',
-      maxCycles: '-' as number | string,
-      note: 'Dispose of after 1 use'
-    };
-  }
-  if (upper.includes('LOUVER')) {
-    return {
-      newSpecMm: 50.00,
-      scrapLimitMm: 48.00,
-      perGrindMm: 'Dispose of after 1 use',
-      totalGrindMm: '-',
-      maxCycles: '-' as number | string,
-      note: 'Dispose of after 1 use'
-    };
-  }
-  if (upper.includes('REFLARE')) {
-    return {
-      newSpecMm: 75.00,
-      scrapLimitMm: 72.00,
-      perGrindMm: 'Dispose of after 1 use',
-      totalGrindMm: '-',
-      maxCycles: '-' as number | string,
-      note: 'Dispose of after 1 use'
-    };
-  }
-  if (upper.includes('ROW SLIT') || upper.includes('ROW SLID')) {
-    return {
-      newSpecMm: 75.00,
-      scrapLimitMm: 73.50,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.50',
-      maxCycles: '15 time' as number | string,
-      note: 'Change every 10 -15 Day (เปลี่ยนทุกๆ 10-15 วัน)'
-    };
-  }
-  if (upper.includes('CUT OFF')) {
-    return {
-      newSpecMm: 75.00,
-      scrapLimitMm: 73.50,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.50',
-      maxCycles: '14-15 time' as number | string,
-      note: '-'
-    };
-  }
-  if (upper.includes('SLIT')) {
-    return {
-      newSpecMm: 75.00,
-      scrapLimitMm: 74.00,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.00',
-      maxCycles: '3-4 time' as number | string,
-      note: '-'
-    };
-  }
-  if (upper.includes('SIDE CUT PUNCH (3P)')) {
-    return {
-      newSpecMm: 28.00,
-      scrapLimitMm: 26.60,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.40',
-      maxCycles: '7-9 time' as number | string,
-      note: '-'
-    };
-  }
-  if (upper.includes('SIDE CUT')) {
-    return {
-      newSpecMm: 28.00,
-      scrapLimitMm: 26.50,
-      perGrindMm: '0.10',
-      totalGrindMm: '1.50',
-      maxCycles: (upper.includes('WIDE LOWER') ? '14-15 time' : '8-10 time') as number | string,
-      note: '-'
-    };
-  }
-  if (upper.includes('HITCH FEED')) {
-    return {
-      newSpecMm: 0,
-      scrapLimitMm: 0,
-      perGrindMm: '-',
-      totalGrindMm: '-',
-      maxCycles: '-' as number | string,
-      note: '-'
-    };
-  }
-  return {
-    newSpecMm: 28.00,
-    scrapLimitMm: 26.50,
-    perGrindMm: '0.10',
-    totalGrindMm: '1.50',
-    maxCycles: '4-5 time' as number | string,
-    note: '-'
-  };
-};
-
-export const calculateRegrindMatrix = (newSpec: number, scrapLimit: number, perGrindInput: any) => {
-  const raw = String(perGrindInput ?? '').trim();
-  const isDispose = raw.toLowerCase().includes('dispose');
-  if (isDispose || raw === '-') {
-    return {
-      totalGrindMm: '-',
-      regrindCycles: isDispose ? 'Dispose' : '-'
-    };
-  }
-  const nums = (raw.match(/\d+(?:\.\d+)?/g) || []).map(Number).filter(n => Number.isFinite(n) && n > 0);
-  const total = Math.max(0, Number((newSpec - scrapLimit).toFixed(2)));
-  const totalStr = total.toFixed(2);
-  if (nums.length >= 2) {
-    const minStep = Math.min(...nums);
-    const maxStep = Math.max(...nums);
-    const cLow = Math.floor(total / maxStep + 1e-6);
-    const cHigh = Math.floor(total / minStep + 1e-6);
-    return {
-      totalGrindMm: totalStr,
-      regrindCycles: cLow === cHigh ? `${cLow} time` : `${cLow}-${cHigh} time`
-    };
-  }
-  const perGrindVal = nums[0] || 0;
-  const cycles = perGrindVal > 0 ? Math.floor(total / perGrindVal + 1e-6) : 0;
-  return {
-    totalGrindMm: totalStr,
-    regrindCycles: cycles
-  };
+export {
+  normalizeToMillion,
+  millionToShots,
+  getPartDefaultSpecs,
+  calculateRegrindMatrix
 };
 
 export const PartMasterView: React.FC = () => {
   const { language } = useLanguage();
   const isEn = language === 'EN' || language === 'DUAL';
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const tableElRef = useRef<HTMLTableElement>(null);
+  const sec1Ref = useRef<HTMLTableCellElement>(null);
+  const sec2Ref = useRef<HTMLTableCellElement>(null);
+  const sec3Ref = useRef<HTMLTableCellElement>(null);
+  const sec4Ref = useRef<HTMLTableCellElement>(null);
+  const sec5Ref = useRef<HTMLTableCellElement>(null);
+
+  const scrollSections = useMemo<TableSectionTarget[]>(
+    () => [
+      { id: 'sec1', label: isEn ? '1. Part Info' : '1. ชิ้นส่วน', thRef: sec1Ref },
+      { id: 'sec2', label: isEn ? '2. Shot Cycle' : '2. รอบ Shot', thRef: sec2Ref },
+      { id: 'sec3', label: isEn ? '3. Regrind Matrix' : '3. มาตรฐานเจียร', thRef: sec3Ref },
+      { id: 'sec4', label: isEn ? '4. Pricing' : '4. ราคา/ผู้ผลิต', thRef: sec4Ref },
+      { id: 'sec5', label: isEn ? '5. Actions' : '5. จัดการ', thRef: sec5Ref }
+    ],
+    [isEn]
+  );
+
   const [partMasters, setPartMasters] = useState<PartMaster[]>([]);
   const [lifeStandards, setLifeStandards] = useState<PartLifeStandard[]>([]);
   const [lineConfigs, setLineConfigs] = useState<LineActiveConfiguration[]>([]);
+  const [exchangeRate, setExchangeRate] = useState<number>(() => storageService.getUsdExchangeRate());
+  const [exchangeRateInput, setExchangeRateInput] = useState<string>(() => String(storageService.getUsdExchangeRate()));
   
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStage, setSelectedStage] = useState<string>('ALL');
@@ -357,6 +214,12 @@ export const PartMasterView: React.FC = () => {
     setPartMasters(storageService.getPartMasters());
     setLifeStandards(storageService.getLifeStandards());
     setLineConfigs(storageService.getLineConfigs());
+    const latestRate = storageService.getUsdExchangeRate();
+    setExchangeRate(latestRate);
+    setExchangeRateInput(prev => {
+      const parsedPrev = parseFloat(prev);
+      return Number.isFinite(parsedPrev) && Math.abs(parsedPrev - latestRate) < 1e-6 ? prev : String(latestRate);
+    });
   };
 
   useEffect(() => {
@@ -364,6 +227,22 @@ export const PartMasterView: React.FC = () => {
     const unsub = storageService.subscribe(loadDatabaseData);
     return () => unsub();
   }, []);
+
+  const convertThbToUsd = (thb: number, rate: number): number =>
+    thb > 0 && rate > 0 ? Number((thb / rate).toFixed(2)) : 0;
+
+  const convertUsdToThb = (usd: number, rate: number): number =>
+    usd > 0 && rate > 0 ? Number((usd * rate).toFixed(2)) : 0;
+
+  const handleExchangeRateInputChange = (raw: string) => {
+    setExchangeRateInput(raw);
+    const parsed = parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const normalized = Number(parsed.toFixed(4));
+      setExchangeRate(normalized);
+      storageService.saveSettings({ usdExchangeRate: normalized });
+    }
+  };
 
   const showToast = (text: string, type: 'success' | 'error' = 'success') => {
     setToastMessage({ type, text });
@@ -384,14 +263,15 @@ export const PartMasterView: React.FC = () => {
       const ls = lifeStandards.find(s => (s as any).partCode === pm.partCode || s.configKey?.partCode === pm.partCode || s.id === pm.partCode);
       
       const pmInstall = (pm as any).installQty || {};
-      const qE1 = pmInstall.e1 ?? e1Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE2 = pmInstall.e2 ?? e2Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE3_1 = pmInstall.e3_1 ?? e3_1Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE3_2 = pmInstall.e3_2 ?? e3_2Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE3_3 = pmInstall.e3_3 ?? e3_3Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE4 = pmInstall.e4 ?? e4Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const qE5 = pmInstall.e5 ?? e5Config?.installedPartQuantities?.[pm.partCode] ?? 0;
-      const totalQty = pmInstall.totalQty ?? (qE1 + qE2 + qE3_1 + qE3_2 + qE3_3 + qE4 + qE5);
+      const qE1 = e1Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e1 ?? 0;
+      const qE2 = e2Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e2 ?? 0;
+      const qE3_1 = e3_1Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e3_1 ?? 0;
+      const qE3_2 = e3_2Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e3_2 ?? 0;
+      const qE3_3 = e3_3Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e3_3 ?? 0;
+      const qE4 = e4Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e4 ?? 0;
+      const qE5 = e5Config?.installedPartQuantities?.[pm.partCode] ?? pmInstall.e5 ?? 0;
+      const sumLines = qE1 + qE2 + qE3_1 + qE3_2 + qE3_3 + qE4 + qE5;
+      const totalQty = sumLines > 0 ? sumLines : (pmInstall.totalQty ?? 0);
 
       const defaultSpecs = getPartDefaultSpecs(pm.partName);
 
@@ -476,13 +356,13 @@ export const PartMasterView: React.FC = () => {
           regrindCycles: maxCycles,
           note
         },
-        purchasePriceThb: pm.purchasePriceThb,
-        purchasePriceUsd: pm.purchasePriceUsd || (pm.purchasePriceThb ? Number((pm.purchasePriceThb / USD_EXCHANGE_RATE).toFixed(2)) : 0),
+        purchasePriceThb: pm.purchasePriceThb || (pm.purchasePriceUsd ? convertUsdToThb(pm.purchasePriceUsd, exchangeRate) : undefined),
+        purchasePriceUsd: pm.purchasePriceUsd || (pm.purchasePriceThb ? convertThbToUsd(pm.purchasePriceThb, exchangeRate) : 0),
         expectedShotLife: pm.expectedShotLife,
         supplier: pm.supplier || 'KISUNG'
       };
     });
-  }, [partMasters, lifeStandards, lineConfigs]);
+  }, [partMasters, lifeStandards, lineConfigs, exchangeRate]);
 
   // Extract all unique stages (combining custom stage groups and active item stages)
   const allStages = useMemo(() => {
@@ -574,6 +454,7 @@ export const PartMasterView: React.FC = () => {
       return;
     }
 
+    const isDispose = newRowData.perGrindMm.toString().toLowerCase().includes('dispose');
     const newMaster: PartMaster = {
       partCode: code,
       partName: newRowData.partName.trim(),
@@ -587,10 +468,28 @@ export const PartMasterView: React.FC = () => {
       purchasePriceThb: newRowData.purchasePriceThb,
       purchasePriceUsd: newRowData.purchasePriceUsd,
       expectedShotLife: newRowData.expectedShotLife,
-      supplier: newRowData.supplier
+      supplier: newRowData.supplier || 'KISUNG',
+      maintenanceType: isDispose ? 'DISPOSE' : 'REGRIND'
     };
-
-    const isDispose = newRowData.perGrindMm.toString().toLowerCase().includes('dispose');
+    (newMaster as any).newSpecMm = newRowData.newSpecMm;
+    (newMaster as any).scrapLimitMm = newRowData.scrapLimitMm;
+    (newMaster as any).regrindStandard = {
+      perGrindMm: newRowData.perGrindMm,
+      totalGrindMm: newRowData.totalGrindMm,
+      regrindCycles: newRowData.regrindCycles,
+      note: newRowData.note.trim()
+    };
+    (newMaster as any).shotLifeCycle = {
+      e1_pcm: newRowData.e1_pcm,
+      e2_gold: newRowData.e2_gold,
+      e3_1_pcm: newRowData.e3_1_pcm,
+      e3_2_gold: newRowData.e3_2_gold,
+      e3_3_gold: newRowData.e3_3_gold,
+      e4_bare: newRowData.e4_bare,
+      e5_bare: newRowData.e5_bare,
+      partsSpec: `${Number(newRowData.newSpecMm || 0).toFixed(2)} mm`,
+      lowerSpecScrapLimit: `${Number(newRowData.scrapLimitMm || 0).toFixed(2)} mm`
+    };
     const newLifeStd: PartLifeStandard = {
       id: `STD-ALL-${code}`,
       configKey: {
@@ -718,6 +617,17 @@ export const PartMasterView: React.FC = () => {
         totalGrindMm: inlineEditRowData.totalGrindMm,
         regrindCycles: inlineEditRowData.regrindCycles,
         note: inlineEditRowData.note
+      };
+      (updatedPm as any).shotLifeCycle = {
+        e1_pcm: inlineEditRowData.e1_pcm,
+        e2_gold: inlineEditRowData.e2_gold,
+        e3_1_pcm: inlineEditRowData.e3_1_pcm,
+        e3_2_gold: inlineEditRowData.e3_2_gold,
+        e3_3_gold: inlineEditRowData.e3_3_gold,
+        e4_bare: inlineEditRowData.e4_bare,
+        e5_bare: inlineEditRowData.e5_bare,
+        partsSpec: `${Number(inlineEditRowData.newSpecMm || 0).toFixed(2)} mm`,
+        lowerSpecScrapLimit: `${Number(inlineEditRowData.scrapLimitMm || 0).toFixed(2)} mm`
       };
       storageService.savePartMaster(updatedPm);
     }
@@ -856,9 +766,13 @@ export const PartMasterView: React.FC = () => {
       const row = prev[partCode] || {};
       const updatedRow = { ...row, [field]: val };
       
-      // Auto-calculate USD if THB is changed
+      // Bidirectional auto-conversion: THB <-> USD using configured Exchange Rate
       if (field === 'purchasePriceThb') {
-        updatedRow.purchasePriceUsd = Number((val / USD_EXCHANGE_RATE).toFixed(2));
+        const thb = Number(val) || 0;
+        updatedRow.purchasePriceUsd = convertThbToUsd(thb, exchangeRate);
+      } else if (field === 'purchasePriceUsd') {
+        const usd = Number(val) || 0;
+        updatedRow.purchasePriceThb = convertUsdToThb(usd, exchangeRate);
       }
       
       return {
@@ -1221,6 +1135,30 @@ export const PartMasterView: React.FC = () => {
               </select>
             </div>
 
+            {/* Configurable Exchange Rate (USD <-> THB) */}
+            <div
+              className="flex items-center gap-1.5 bg-[#1a1a1a] border border-[#666666] px-2.5 py-1 text-xs font-mono whitespace-nowrap shrink-0"
+              title={
+                isEn
+                  ? 'Exchange Rate used for automatic THB ↔ USD conversion on edited or new entries'
+                  : 'อัตราแลกเปลี่ยนสำหรับแปลงค่าเงิน THB ↔ USD อัตโนมัติ (มีผลกับการแก้ไขหรือเพิ่มรายการใหม่)'
+              }
+            >
+              <span className="text-slate-300 text-[11px]">Exchange Rate: 1 USD =</span>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={exchangeRateInput}
+                onFocus={e => e.target.select()}
+                onChange={e => handleExchangeRateInputChange(e.target.value)}
+                onBlur={() => setExchangeRateInput(String(exchangeRate))}
+                aria-label={isEn ? 'USD to THB Exchange Rate' : 'อัตราแลกเปลี่ยน USD เป็น THB'}
+                className="w-16 bg-[#111111] border border-[#666666] focus:border-cyan-400 px-1.5 py-0.5 text-center text-cyan-300 font-bold tabular-nums focus:outline-none"
+              />
+              <span className="text-slate-400 text-[11px]">THB</span>
+            </div>
+
             {(selectedStage !== 'ALL' || selectedLineFilter !== 'ALL' || searchTerm) && (
               <button
                 type="button"
@@ -1332,9 +1270,22 @@ export const PartMasterView: React.FC = () => {
           </div>
         </div>
 
+        {/* Top Synchronized Horizontal Scrollbar + Arrow & Section Quick-Jump Bar */}
+        <TableHorizontalScrollToolbar
+          scrollContainerRef={tableScrollRef}
+          tableRef={tableElRef}
+          sections={scrollSections}
+          accentColor="cyan"
+          isEn={isEn}
+        />
+
         {/* Scrollable Container with Sticky Table Headers */}
-        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-270px)] scrollbar-thin relative custom-scrollbar">
+        <div
+          ref={tableScrollRef}
+          className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-270px)] scrollbar-thin relative custom-scrollbar"
+        >
           <table 
+            ref={tableElRef}
             className="text-left text-xs font-mono min-w-[2400px]" 
             style={{ borderCollapse: 'separate', borderSpacing: 0, width: 'max-content' }}
           >
@@ -1343,30 +1294,35 @@ export const PartMasterView: React.FC = () => {
               {/* Header Tier 1 (Sticky Top 0) */}
               <tr className="text-white text-[11px] select-none">
                 <th 
+                  ref={sec1Ref}
                   colSpan={5} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-white font-bold text-left bg-[#444455] shadow-xs"
                 >
                   1. PART IDENTIFICATION & SPEC
                 </th>
                 <th 
+                  ref={sec2Ref}
                   colSpan={7} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-[#00FF00] font-bold text-center bg-[#3a3a4a] shadow-xs"
                 >
                   2. STANDARDIZATION OF SHOT USAGE CYCLE (MILLION SHOTS)
                 </th>
                 <th 
+                  ref={sec3Ref}
                   colSpan={6} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-purple-300 font-bold text-center bg-[#444455] shadow-xs"
                 >
                   3. STANDARD RE-GRINDING MATRIX (SPEC & AUTO-CALCULATED)
                 </th>
                 <th 
+                  ref={sec4Ref}
                   colSpan={3} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-cyan-300 font-bold text-center bg-[#444455] shadow-xs"
                 >
-                  4. PRICING & SUPPLIER
+                  4. PRICING & SUPPLIER <span className="text-slate-300 font-normal ml-1 tabular-nums">(1 USD = ฿{exchangeRate.toFixed(2)})</span>
                 </th>
                 <th 
+                  ref={sec5Ref}
                   colSpan={1} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-[#666666] text-[#FFCC00] font-bold text-center bg-[#3a3a4a] shadow-xs w-20"
                 >
@@ -1655,6 +1611,7 @@ export const PartMasterView: React.FC = () => {
                   <td className="py-1 px-1 border-r border-[#444444]">
                     <input
                       type="number"
+                      step="any"
                       placeholder="THB"
                       value={newRowData.purchasePriceThb || ''}
                       onChange={e => {
@@ -1662,19 +1619,27 @@ export const PartMasterView: React.FC = () => {
                         setNewRowData({ 
                           ...newRowData, 
                           purchasePriceThb: thb,
-                          purchasePriceUsd: Number((thb / USD_EXCHANGE_RATE).toFixed(2))
+                          purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
                         });
                       }}
-                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                     />
                   </td>
                   <td className="py-1 px-1 border-r border-[#444444]">
                     <input
                       type="number"
+                      step="any"
                       placeholder="USD"
                       value={newRowData.purchasePriceUsd || ''}
-                      onChange={e => setNewRowData({ ...newRowData, purchasePriceUsd: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                      onChange={e => {
+                        const usd = parseFloat(e.target.value) || 0;
+                        setNewRowData({
+                          ...newRowData,
+                          purchasePriceUsd: usd,
+                          purchasePriceThb: convertUsdToThb(usd, exchangeRate)
+                        });
+                      }}
+                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                     />
                   </td>
 
@@ -1925,17 +1890,21 @@ export const PartMasterView: React.FC = () => {
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <input
                             type="number"
+                            step="any"
+                            placeholder="THB"
                             value={rowEdit.purchasePriceThb || ''}
                             onChange={e => handleCellEditChange(item.partCode, 'purchasePriceThb', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                           />
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <input
                             type="number"
+                            step="any"
+                            placeholder="USD"
                             value={rowEdit.purchasePriceUsd || ''}
                             onChange={e => handleCellEditChange(item.partCode, 'purchasePriceUsd', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                           />
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">
@@ -2166,24 +2135,35 @@ export const PartMasterView: React.FC = () => {
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <input
                             type="number"
+                            step="any"
+                            placeholder="THB"
                             value={inlineEditRowData.purchasePriceThb || ''}
                             onChange={e => {
                               const thb = parseFloat(e.target.value) || 0;
                               setInlineEditRowData({ 
                                 ...inlineEditRowData, 
                                 purchasePriceThb: thb,
-                                purchasePriceUsd: Number((thb / USD_EXCHANGE_RATE).toFixed(2))
+                                purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
                               });
                             }}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                           />
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <input
                             type="number"
+                            step="any"
+                            placeholder="USD"
                             value={inlineEditRowData.purchasePriceUsd || ''}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, purchasePriceUsd: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono"
+                            onChange={e => {
+                              const usd = parseFloat(e.target.value) || 0;
+                              setInlineEditRowData({
+                                ...inlineEditRowData,
+                                purchasePriceUsd: usd,
+                                purchasePriceThb: convertUsdToThb(usd, exchangeRate)
+                              });
+                            }}
+                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
                           />
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">

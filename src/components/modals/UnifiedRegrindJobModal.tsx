@@ -32,6 +32,7 @@ import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { costSavingService } from '../../services/costSavingService';
 import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
+import { formatMillionShotsLabel, resolveCanonicalPartSpecs, resolveApplicableLinesFromMaster } from '../../utils/partMasterUtils';
 import { useLanguage } from '../../i18n';
 
 const LINES_LIST: ProductionLineId[] = ['E1', 'E2', 'E3-1', 'E3-2', 'E3-3', 'E4', 'E5'];
@@ -185,26 +186,79 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     setWorkpiecePhotos(prev => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
+  const [masterSyncRev, setMasterSyncRev] = useState(0);
+  useEffect(() => {
+    return storageService.subscribe(() => setMasterSyncRev(v => v + 1));
+  }, []);
+
   const standards: RegrindMasterStandard[] = useMemo(() => {
     return storageService.getRegrindMasterStandards();
-  }, [isOpen]);
+  }, [isOpen, masterSyncRev]);
 
   const selectedPartCostMaster = useMemo(() => {
+    const partMasters = storageService.getPartMasters();
+    const lifeStandards = storageService.getLifeStandards();
+    const lineConfigs = storageService.getLineConfigs();
+    const exchangeRate = storageService.getUsdExchangeRate();
+
+    const pm = (partCode
+      ? partMasters.find(p => p.partCode === partCode || (p.drawingNumber && p.drawingNumber === partCode))
+      : undefined) ||
+      (partName
+        ? partMasters.find(p => p.partName.trim().toLowerCase() === partName.trim().toLowerCase())
+        : undefined);
+
+    if (pm) {
+      const lifeStd = lifeStandards.find(
+        l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode
+      );
+      const regrindStd = standards.find(
+        s => s.partCode === pm.partCode || s.partName.trim().toLowerCase() === pm.partName.trim().toLowerCase()
+      );
+      const canonical = resolveCanonicalPartSpecs(pm, {
+        lineId: lineId || undefined,
+        lifeStd,
+        regrindStd,
+        lineConfigs,
+        exchangeRate
+      });
+
+      return {
+        newPurchasePrice: canonical.purchasePriceThb,
+        purchasePriceUsd: canonical.purchasePriceUsd,
+        expectedNewToolLife: canonical.shotLifeMillion ? Math.round(canonical.shotLifeMillion * 1_000_000) : 0,
+        shotLifeMillion: canonical.shotLifeMillion,
+        installedQtyOnLine: canonical.installedQtyOnLine,
+        applicableLines: canonical.applicableLines,
+        supplier: canonical.supplier,
+        nominalLengthMm: canonical.nominalLengthMm,
+        minAllowedLengthMm: canonical.minAllowedLengthMm,
+        maxRegrindCount: canonical.maxRegrindCount
+      };
+    }
+
     const costMasters = costSavingService.getPartCostMasters();
-    return costMasters.find(cm => cm.partNo === partCode || (partName && cm.partName.toLowerCase() === partName.toLowerCase())) || {
-      newPurchasePrice: 12500,
-      purchasePriceUsd: 360,
-      expectedNewToolLife: 15000000,
-      supplier: 'Standard Tooling Vendor',
+    const cm = costMasters.find(
+      c => c.partNo === partCode || (partName && c.partName.toLowerCase() === partName.toLowerCase())
+    );
+
+    return {
+      newPurchasePrice: cm?.newPurchasePrice ?? 0,
+      purchasePriceUsd: cm?.purchasePriceUsd ?? 0,
+      expectedNewToolLife: cm?.expectedNewToolLife ?? 0,
+      shotLifeMillion: cm?.expectedNewToolLife ? Number((cm.expectedNewToolLife / 1_000_000).toFixed(2)) : undefined,
+      installedQtyOnLine: 0,
+      applicableLines: [] as ProductionLineId[],
+      supplier: cm?.supplier || '—',
       nominalLengthMm,
       minAllowedLengthMm,
       maxRegrindCount: maxRegrindAllowed
     };
-  }, [isOpen, partCode, partName, nominalLengthMm, minAllowedLengthMm, maxRegrindAllowed]);
+  }, [isOpen, masterSyncRev, partCode, partName, lineId, standards, nominalLengthMm, minAllowedLengthMm, maxRegrindAllowed]);
 
   // Live 5-Step True Cost & Savings Engine
   const liveCostResult = useMemo(() => {
-    const unitPrice = selectedPartCostMaster.newPurchasePrice || 12500;
+    const unitPrice = selectedPartCostMaster.newPurchasePrice || 0;
     const calcHours = laborHours > 0 ? laborHours : 1.0;
     const calcQty = Math.max(1, quantity || 1);
     return CostSavingCalculationService.calculateTrueJobCostStepByStep({
@@ -302,12 +356,26 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       setShiftHours(2);
     } else {
       const hasExplicitPart = Boolean(initialPartCode || initialPartName);
+      let resolvedExplicitLine: ProductionLineId | '' = '';
+      if (!initialLineId && hasExplicitPart) {
+        const partMasters = storageService.getPartMasters();
+        const lineConfigs = storageService.getLineConfigs();
+        const explicitPm = partMasters.find(
+          p =>
+            (initialPartCode && p.partCode === initialPartCode) ||
+            (initialPartName && p.partName.trim().toLowerCase() === initialPartName.trim().toLowerCase())
+        );
+        if (explicitPm) {
+          const applicable = resolveApplicableLinesFromMaster(explicitPm, lineConfigs);
+          if (applicable.length > 0) {
+            resolvedExplicitLine = applicable[0];
+          }
+        }
+      }
       const targetLine: ProductionLineId | '' =
         initialLineId && LINES_LIST.includes(initialLineId as any)
           ? (initialLineId as ProductionLineId)
-          : hasExplicitPart
-          ? 'E1'
-          : '';
+          : resolvedExplicitLine;
 
       setIsEmergency(initialIsEmergency);
       setExecutionMode(matrixCategory === 'DEFECT_SCRAP' ? 'SCRAP_NOW' : 'QUEUE_TICKET');
@@ -396,12 +464,33 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     if (!newLine) {
       setPartCode('');
       setPartName('');
+      setSerialOrLot('');
       setNominalLengthMm(0);
       setMinAllowedLengthMm(0);
       setPreviousLengthMm(0);
       setGrindDepthMm(0);
       setGrindDepthInput('');
       setResultLengthMm(0);
+      setMaxRegrindAllowed(4);
+    } else if (!existingTicket && (partCode || partName)) {
+      const nextParts = getFilteredPartsForLine(newLine, standards);
+      const matchInNext = nextParts.find(
+        p => p.partCode === partCode || p.partName.trim().toLowerCase() === partName.trim().toLowerCase()
+      );
+      if (matchInNext) {
+        applySelectedPartSpecs(matchInNext, newLine, true);
+      } else {
+        setPartCode('');
+        setPartName('');
+        setSerialOrLot('');
+        setNominalLengthMm(0);
+        setMinAllowedLengthMm(0);
+        setPreviousLengthMm(0);
+        setGrindDepthMm(0);
+        setGrindDepthInput('');
+        setResultLengthMm(0);
+        setMaxRegrindAllowed(4);
+      }
     }
   };
 
@@ -617,6 +706,13 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     const month = (parsedDate.getMonth() + 1) || 1;
     const day = parsedDate.getDate() || 1;
 
+    const unitNewPrice = selectedPartCostMaster.newPurchasePrice || 0;
+    const unitPriceUsd = selectedPartCostMaster.purchasePriceUsd || 0;
+    const totalNewPrice = unitNewPrice > 0 ? Number((unitNewPrice * resolvedQty).toFixed(2)) : 0;
+    const totalTrueCost = liveCostResult.step5GrandTotalJobCost;
+    const netSaving = totalNewPrice > 0 ? Math.max(0, Number((totalNewPrice - totalTrueCost).toFixed(2))) : 0;
+    const netSavingPct = totalNewPrice > 0 ? Number(((netSaving / totalNewPrice) * 100).toFixed(2)) : 0;
+
     // Case 1: Editing Existing Queue Ticket
     if (existingTicket) {
       const res = regrindService.updateQueueTicket(existingTicket.id, {
@@ -643,6 +739,14 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         laborHours: resolvedLaborHours,
         sparePartsUsed,
         sparePartsCost,
+        newPartPricePerUnit: unitNewPrice,
+        newPartPriceTotal: totalNewPrice,
+        newPartPriceUsd: unitPriceUsd,
+        totalTrueCost,
+        netSavingTHB: netSaving,
+        netSavingPct,
+        shotLifeMillion: selectedPartCostMaster.shotLifeMillion,
+        supplier: selectedPartCostMaster.supplier,
         preemptActiveJob,
         shiftHours
       });
@@ -694,6 +798,14 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       laborHours: resolvedLaborHours,
       sparePartsUsed,
       sparePartsCost,
+      newPartPricePerUnit: unitNewPrice,
+      newPartPriceTotal: totalNewPrice,
+      newPartPriceUsd: unitPriceUsd,
+      totalTrueCost,
+      netSavingTHB: netSaving,
+      netSavingPct,
+      shotLifeMillion: selectedPartCostMaster.shotLifeMillion,
+      supplier: selectedPartCostMaster.supplier,
       ...(isEmergency ? { preemptActiveJob } : {})
     } as any);
 
@@ -737,6 +849,12 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         vendorName: 'Internal Fin Die Tool Room (In-House)',
         workOrder: createdTicket.jobCode,
         cost: 0,
+        newPartPriceThb: unitNewPrice,
+        newPartPriceTotal: totalNewPrice,
+        totalTrueCost: 0,
+        netSavingThb: 0,
+        netSavingTHB: 0,
+        netSavingPct: 0,
         surfaceRoughnessRa: 0.2,
         hardnessHrc: 60.0,
         inspectionResult: 'FAILED',
@@ -791,6 +909,12 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         laborTimeMinutes: calcLaborMinutes,
         sparePartsUsed,
         sparePartsCost,
+        newPartPriceThb: unitNewPrice,
+        newPartPriceTotal: totalNewPrice,
+        totalTrueCost,
+        netSavingThb: netSaving,
+        netSavingTHB: netSaving,
+        netSavingPct,
         surfaceRoughnessRa: 0.12,
         hardnessHrc: 63.0,
         inspectionResult: 'PENDING',
@@ -844,6 +968,12 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         laborTimeMinutes: calcLaborMinutes,
         sparePartsUsed,
         sparePartsCost,
+        newPartPriceThb: unitNewPrice,
+        newPartPriceTotal: totalNewPrice,
+        totalTrueCost,
+        netSavingThb: netSaving,
+        netSavingTHB: netSaving,
+        netSavingPct,
         surfaceRoughnessRa: 0.12,
         hardnessHrc: 63.0,
         inspectionResult: 'PENDING',
@@ -1256,9 +1386,16 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                       <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
                         {isEnglish ? 'Line:' : 'ไลน์ (Line):'}
                       </span>
-                      <span className="text-white font-black text-xs sm:text-[13px]">
-                        {lineId ? `LINE ${lineId}` : '—'}
-                      </span>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="text-white font-black text-xs sm:text-[13px]">
+                          {lineId ? `LINE ${lineId}` : '—'}
+                        </span>
+                        {isPartSelected && selectedPartCostMaster.installedQtyOnLine > 0 && (
+                          <span className="text-[10px] text-cyan-300 font-bold tabular-nums">
+                            {isEnglish ? `${selectedPartCostMaster.installedQtyOnLine} inst.` : `ติดตั้ง ${selectedPartCostMaster.installedQtyOnLine}`}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
@@ -1272,11 +1409,28 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
                     <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
                       <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'New Price:' : 'ซื้อใหม่ (Price):'}
+                        {isEnglish ? 'New Price (THB / USD):' : 'ซื้อใหม่ (THB / USD):'}
                       </span>
-                      <span className="text-emerald-400 font-black text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? `฿${(selectedPartCostMaster.newPurchasePrice || 12500).toLocaleString()}` : '—'}
-                      </span>
+                      {!isPartSelected ? (
+                        <span className="text-slate-400 font-black text-xs sm:text-[13px] tabular-nums">—</span>
+                      ) : selectedPartCostMaster.newPurchasePrice > 0 || selectedPartCostMaster.purchasePriceUsd > 0 ? (
+                        <div className="flex flex-col leading-tight">
+                          <span className="text-emerald-400 font-black text-xs sm:text-[13px] tabular-nums">
+                            ฿{selectedPartCostMaster.newPurchasePrice.toLocaleString()}
+                            <span className="text-slate-500 mx-1">·</span>
+                            <span className="text-cyan-300">${selectedPartCostMaster.purchasePriceUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col leading-tight">
+                          <span className="text-slate-300 font-bold text-xs tabular-nums">
+                            ฿0 · $0.00
+                          </span>
+                          <span className="text-[9.5px] text-amber-300/90 font-sans">
+                            {isEnglish ? 'Price not set in Master' : 'ยังไม่ระบุราคาใน Master'}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
@@ -1287,9 +1441,11 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                     </div>
 
                     <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">Shot Life:</span>
+                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
+                        {lineId ? `Shot Life (${lineId}):` : 'Shot Life:'}
+                      </span>
                       <span className="text-slate-200 font-bold text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? `${((selectedPartCostMaster.expectedNewToolLife || 15000000) / 1000000).toFixed(1)}M` : '—'}
+                        {isPartSelected ? formatMillionShotsLabel(selectedPartCostMaster.shotLifeMillion) : '—'}
                       </span>
                     </div>
 
@@ -1297,8 +1453,8 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                       <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
                         {isEnglish ? 'Vendor:' : 'ผู้ผลิต:'}
                       </span>
-                      <span className="text-slate-200 font-bold text-xs sm:text-[13px] truncate block">
-                        {isPartSelected ? (selectedPartCostMaster.supplier || 'KISUNG') : '—'}
+                      <span className="text-slate-200 font-bold text-xs sm:text-[13px] truncate block" title={isPartSelected ? selectedPartCostMaster.supplier : undefined}>
+                        {isPartSelected ? (selectedPartCostMaster.supplier || '—') : '—'}
                       </span>
                     </div>
 
@@ -1772,35 +1928,45 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                       <span>{isEnglish ? 'True Cost & Savings Engine' : 'คำนวณต้นทุนแท้จริง & ยอดประหยัด (True Cost & Savings)'}</span>
                     </span>
                     <span className={`px-2 py-0.5 rounded border font-black text-[11px] tabular-nums ${
-                      isPartSelected && liveCostResult.step5NetCostSaving < 0
+                      !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
+                        ? 'bg-slate-800 text-slate-300 border-white/10'
+                        : liveCostResult.step5NetCostSaving < 0
                         ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
                         : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                     }`}>
-                      {isPartSelected
-                        ? `${liveCostResult.step5SavingPercentage}% ${
+                      {!isPartSelected
+                        ? '—'
+                        : selectedPartCostMaster.newPurchasePrice <= 0
+                        ? (isEnglish ? 'No Master Price' : 'ยังไม่ระบุราคาซื้อใหม่')
+                        : `${liveCostResult.step5SavingPercentage}% ${
                             liveCostResult.step5NetCostSaving < 0
                               ? (isEnglish ? 'Loss' : 'ขาดทุน')
                               : (isEnglish ? 'Saved' : 'ประหยัด')
-                          }`
-                        : '—'}
+                          }`}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-white/10">
                     <div>
                       <span className="text-[10px] text-slate-400 block">
-                        {isPartSelected && liveCostResult.step5NetCostSaving < 0
+                        {isPartSelected && selectedPartCostMaster.newPurchasePrice > 0 && liveCostResult.step5NetCostSaving < 0
                           ? (isEnglish ? 'NET LOSS:' : 'ขาดทุนเทียบซื้อใหม่:')
                           : (isEnglish ? 'NET SAVING:' : 'ยอดประหยัดสุทธิ (NET SAVING):')}
                       </span>
                       <span className={`text-base font-black tabular-nums ${
-                        isPartSelected && liveCostResult.step5NetCostSaving < 0 ? 'text-rose-400' : 'text-[#00FF7F]'
+                        !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
+                          ? 'text-slate-300'
+                          : liveCostResult.step5NetCostSaving < 0
+                          ? 'text-rose-400'
+                          : 'text-[#00FF7F]'
                       }`}>
-                        {isPartSelected
-                          ? (liveCostResult.step5NetCostSaving < 0
-                              ? `-฿${Math.abs(liveCostResult.step5NetCostSaving).toLocaleString()}`
-                              : `฿${liveCostResult.step5NetCostSaving.toLocaleString()}`)
-                          : '—'}
+                        {!isPartSelected
+                          ? '—'
+                          : selectedPartCostMaster.newPurchasePrice <= 0
+                          ? (isEnglish ? '฿0 (Unset)' : '฿0 (ยังไม่ระบุราคา)')
+                          : liveCostResult.step5NetCostSaving < 0
+                          ? `-฿${Math.abs(liveCostResult.step5NetCostSaving).toLocaleString()}`
+                          : `฿${liveCostResult.step5NetCostSaving.toLocaleString()}`}
                       </span>
                     </div>
 

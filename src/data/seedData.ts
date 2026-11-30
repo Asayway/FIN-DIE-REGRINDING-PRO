@@ -825,7 +825,8 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   theme: 'dark',
   enableSoundAlerts: true,
   tvAutoCycleIntervalSec: 15,
-  stageDisplayMode: 'DETAILED'
+  stageDisplayMode: 'DETAILED',
+  usdExchangeRate: 35.0
 };
 
 export const DEFAULT_PLC_CONFIG: PLCConfig = {

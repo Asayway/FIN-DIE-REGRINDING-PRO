@@ -433,6 +433,34 @@
   background: #475569;
 }
 
+/* High-visibility top synchronized horizontal scrollbar */
+.top-sync-scrollbar::-webkit-scrollbar {
+  height: 10px;
+}
+
+.top-sync-scrollbar::-webkit-scrollbar-track {
+  background: #0d1118;
+}
+
+.top-sync-scrollbar::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 9999px;
+  border: 2px solid #0d1118;
+}
+
+.top-sync-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #22d3ee;
+}
+
+.theme-light .top-sync-scrollbar::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+
+.theme-light .top-sync-scrollbar::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border: 2px solid #e2e8f0;
+}
+
 /* Custom AG Grid Dark Theme Overrides for Fin Die Control */
 .ag-theme-alpine-dark.fin-die-theme {
   --ag-background-color: #0F172A; /* Tailwind slate-900 */

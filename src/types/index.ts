@@ -1179,6 +1179,7 @@ export interface SystemSettings {
   enableSoundAlerts: boolean;
   tvAutoCycleIntervalSec: number; // 15
   stageDisplayMode?: 'DETAILED' | 'COMPACT';
+  usdExchangeRate?: number; // Default 35.0 THB per 1 USD
 }
 
 export type PositionLockStatus = 

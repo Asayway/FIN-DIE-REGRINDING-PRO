@@ -15,6 +15,7 @@ import {
 import { storageService } from './storageService';
 import { ProductionLineId } from '../types';
 import { safeStorage } from './safeStorage';
+import { resolveCanonicalPartSpecs } from '../utils/partMasterUtils';
 
 const STORAGE_KEYS = {
   QUEUE: 'fin_die_regrind_queue_v3',
@@ -95,6 +96,8 @@ class RegrindService {
       const lifeStds = storageService.getLifeStandards();
       const regrindStds = storageService.getRegrindMasterStandards();
       const spareStocks = storageService.getSpareStocks();
+      const lineConfigs = storageService.getLineConfigs();
+      const exchangeRate = storageService.getUsdExchangeRate();
 
       // Merge data 100% from canonical Part Masters
       return partMasters.map(pm => {
@@ -102,63 +105,12 @@ class RegrindService {
         const lifeStd = lifeStds.find(l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id?.includes(pm.partCode) || l.partName.toUpperCase() === pm.partName.toUpperCase());
         const stock = spareStocks.find(s => s.partCode === pm.partCode || s.partCode.endsWith(`-${pm.partCode}`));
 
-        const isDie = pm.category === 'DIE' || pm.partName.toUpperCase().includes('DIE');
-        const isBlade = pm.category === 'BLADE' || pm.partName.toUpperCase().includes('BLADE');
-
-        const perGrindRaw = String(pm.regrindStandard?.perGrindMm ?? '').trim();
-        const totalGrindRaw = String(pm.regrindStandard?.totalGrindMm ?? '').trim();
-        const cyclesRaw = String(pm.regrindStandard?.regrindCycles ?? '').trim();
-        const noteRaw = String(pm.regrindStandard?.note ?? '').toLowerCase();
-
-        const isDisposable =
-          pm.maintenanceType === 'DISPOSE' ||
-          perGrindRaw.toLowerCase().includes('dispose') ||
-          noteRaw.includes('dispose') ||
-          std?.disposeAfterOneUse === true;
-
-        const isDashNonRegrind =
-          perGrindRaw === '-' ||
-          totalGrindRaw === '-' ||
-          (cyclesRaw === '-' && !isDisposable);
-
-        const isNonRegrindable = isDisposable || isDashNonRegrind || (std?.regrindAllowed === false);
-
-        const stepTokens = this.extractNumericTokens(perGrindRaw);
-        const fallbackStep = std?.grindingAmountPerTimeMm ?? (isDie ? 0.20 : 0.10);
-        const grindMin = isNonRegrindable ? 0 : (stepTokens.length > 0 ? Math.min(...stepTokens) : fallbackStep);
-        const grindMax = isNonRegrindable ? 0 : (stepTokens.length > 0 ? Math.max(...stepTokens) : grindMin);
-
-        const parsedTotalGrind = isNonRegrindable ? 0 : parseFloat(totalGrindRaw);
-        const totalGrindNum = isNonRegrindable
-          ? 0
-          : (Number.isFinite(parsedTotalGrind) && parsedTotalGrind > 0
-              ? parsedTotalGrind
-              : (std?.totalGrindingAllowanceMm ?? 1.50));
-
-        const pmNewSpec = typeof pm.newSpecMm === 'number' && pm.newSpecMm >= 0 ? pm.newSpecMm : undefined;
-        const pmScrapLimit = typeof pm.scrapLimitMm === 'number' && pm.scrapLimitMm >= 0 ? pm.scrapLimitMm : undefined;
-        const nominalLength = pmNewSpec !== undefined
-          ? pmNewSpec
-          : (lifeStd?.newSpecMm ?? std?.nominalLengthMm ?? (isDashNonRegrind ? 0 : isDie ? 45.00 : isBlade ? 120.00 : 70.00));
-        const minAllowedLength = pmScrapLimit !== undefined
-          ? pmScrapLimit
-          : (lifeStd?.scrapLimitMm ?? std?.minAllowedLengthMm ?? Math.max(0, Number((nominalLength - totalGrindNum).toFixed(3))));
-
-        const effectiveTotalGrind = isNonRegrindable
-          ? 0
-          : (nominalLength > minAllowedLength
-              ? Number((nominalLength - minAllowedLength).toFixed(3))
-              : totalGrindNum);
-
-        const cycleTokens = this.extractNumericTokens(cyclesRaw);
-        const derivedMaxCycles = (!isNonRegrindable && grindMin > 0 && effectiveTotalGrind > 0)
-          ? Math.floor(effectiveTotalGrind / grindMin + 1e-6)
-          : 0;
-        const maxCyclesNum = isNonRegrindable
-          ? 0
-          : (cycleTokens.length > 0
-              ? Math.max(...cycleTokens)
-              : (std?.maxRegrindCount ?? (derivedMaxCycles || 5)));
+        const canonical = resolveCanonicalPartSpecs(pm, {
+          lifeStd,
+          regrindStd: std,
+          lineConfigs,
+          exchangeRate
+        });
 
         return {
           id: pm.partCode,
@@ -166,22 +118,22 @@ class RegrindService {
           partCode: pm.partCode,
           category: (pm.category as any) || 'MISC',
           tubeSize: pm.tubeSizeCompat === 'Ø5' ? 'Ø5' : pm.tubeSizeCompat === 'Ø7' ? 'Ø7' : 'COMMON',
-          nominalLengthMm: nominalLength,
-          minAllowedLengthMm: minAllowedLength,
-          grindingAmountPerTimeMm: grindMin,
-          grindMinMm: grindMin,
-          grindMaxMm: grindMax,
-          totalGrindingAllowanceMm: effectiveTotalGrind,
-          maxRegrindCount: maxCyclesNum,
-          regrindCyclesLabel: cyclesRaw || (maxCyclesNum > 0 ? `${maxCyclesNum} time` : '-'),
-          regrindAllowed: !isNonRegrindable,
-          disposeAfterOneUse: isDisposable,
-          drawingNo: pm.drawingNumber || pm.partCode || '-',
-          picCategory: pm.category.toLowerCase(),
+          nominalLengthMm: canonical.nominalLengthMm,
+          minAllowedLengthMm: canonical.minAllowedLengthMm,
+          grindingAmountPerTimeMm: canonical.grindMinMm,
+          grindMinMm: canonical.grindMinMm,
+          grindMaxMm: canonical.grindMaxMm,
+          totalGrindingAllowanceMm: canonical.totalGrindingAllowanceMm,
+          maxRegrindCount: canonical.maxRegrindCount,
+          regrindCyclesLabel: canonical.regrindCyclesLabel,
+          regrindAllowed: canonical.regrindAllowed,
+          disposeAfterOneUse: canonical.disposeAfterOneUse,
+          drawingNo: canonical.drawingNumber || '-',
+          picCategory: (pm.category || 'punch').toLowerCase(),
           currentSpareStock: stock?.onHandQuantity ?? stock?.currentStockQty ?? 0,
           minSpareStock: stock?.minimumStock ?? stock?.safetyStockQty ?? 0,
-          unitPriceThb: pm.unitCostThb || (isDie ? 18000 : 12000),
-          supplierName: 'Internal / Various',
+          unitPriceThb: canonical.purchasePriceThb,
+          supplierName: canonical.supplier,
           descriptionTh: pm.description || pm.partNameTh || ''
         };
       });
@@ -583,12 +535,28 @@ class RegrindService {
       );
 
       const pm = storageService.getPartMasters().find(p => p.partCode === ticket.partCode || p.partName === ticket.partName);
-      const calcNewPrice = pm?.unitCostThb || pm?.purchasePriceThb || 12500;
+      const canonicalPm = pm
+        ? resolveCanonicalPartSpecs(pm, {
+            lineId: ticket.lineId,
+            lifeStd: storageService.getLifeStandards().find(l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode),
+            regrindStd: storageService.getRegrindMasterStandards().find(s => s.partCode === pm.partCode || s.partName.trim().toLowerCase() === pm.partName.trim().toLowerCase()),
+            lineConfigs: storageService.getLineConfigs(),
+            exchangeRate: storageService.getUsdExchangeRate()
+          })
+        : undefined;
+      const calcNewPrice = ticket.newPartPricePerUnit !== undefined
+        ? ticket.newPartPricePerUnit
+        : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
       const calcLaborMinutes = Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
       const calcLaborCost = Math.round((calcLaborMinutes / 60) * 180);
       const calcSpareCost = ticket.sparePartsCost || 0;
-      const calcNetSaving = Math.max(0, calcNewPrice - (calcLaborCost + calcSpareCost));
-      const calcSavingPercent = calcNewPrice > 0 ? `${((calcNetSaving / calcNewPrice) * 100).toFixed(1)}%` : '0%';
+      const calcTotalCost = ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost);
+      const qty = Math.max(1, ticket.quantity || 1);
+      const calcTotalNewPrice = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((calcNewPrice * qty).toFixed(2));
+      const calcNetSaving = ticket.netSavingTHB !== undefined
+        ? ticket.netSavingTHB
+        : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0);
+      const calcSavingPercent = calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%';
 
       let mappedStatus: any = 'WAITING REGRIND';
       let inspectionRes: 'PASSED' | 'FAILED' | 'PENDING' | 'REWORK_REQUIRED' = 'PENDING';
@@ -671,9 +639,13 @@ class RegrindService {
         laborHours: ticket.laborHours || 1,
         laborCostThb: calcLaborCost,
         newPartPriceThb: calcNewPrice,
+        newPartPriceTotal: calcTotalNewPrice,
+        totalTrueCost: calcTotalCost,
         sparePartsCost: calcSpareCost,
         sparePartsUsed: ticket.sparePartsUsed || '',
         netSavingThb: calcNetSaving,
+        netSavingTHB: calcNetSaving,
+        netSavingPct: calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0,
         savingPercent: calcSavingPercent,
         surfaceRoughnessRa: ticket.surfaceRoughnessRa || 0.12,
         hardnessHrc: ticket.hardnessHrc || 62.0,

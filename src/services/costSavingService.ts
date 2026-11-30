@@ -12,6 +12,7 @@ import { safeStorage } from './safeStorage';
 import { storageService } from './storageService';
 import { MOLD_DIE_MASTER_ITEMS_2025 } from '../data/moldDieMasterData';
 import { CostSavingCalculationService } from './costSavingCalculationService';
+import { resolveCanonicalPartSpecs } from '../utils/partMasterUtils';
 import * as XLSX from 'xlsx';
 
 const STORAGE_KEYS = {
@@ -465,6 +466,11 @@ class CostSavingService {
         return storedList;
       }
 
+      const lifeStandards = storageService.getLifeStandards();
+      const regrindStandards = storageService.getRegrindMasterStandards();
+      const lineConfigs = storageService.getLineConfigs();
+      const exchangeRate = storageService.getUsdExchangeRate();
+
       const mapByCode = new Map<string, PartCostMasterItem>();
       storedList.forEach(item => {
         const key = (item.partNo || item.drawingNo || '').toUpperCase();
@@ -474,6 +480,19 @@ class CostSavingService {
       const mergedList: PartCostMasterItem[] = masterParts.map((pm) => {
         const key = pm.partCode.toUpperCase();
         const existing = mapByCode.get(key) || mapByCode.get((pm.drawingNumber || '').toUpperCase());
+        const lifeStd = lifeStandards.find(
+          l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode
+        );
+        const regrindStd = regrindStandards.find(
+          r => r.partCode === pm.partCode || r.partName?.toUpperCase() === pm.partName.toUpperCase()
+        );
+
+        const canonical = resolveCanonicalPartSpecs(pm, {
+          lifeStd,
+          regrindStd,
+          lineConfigs,
+          exchangeRate
+        });
 
         const isDie = pm.partName.toUpperCase().includes('DIE');
         const isBlade = pm.partName.toUpperCase().includes('BLADE');
@@ -481,30 +500,39 @@ class CostSavingService {
         const isCorner = pm.partName.toUpperCase().includes('CORNER');
         const isCenter = pm.partName.toUpperCase().includes('CENTER');
 
-        const partType: PartCategoryType = isDie ? 'DIE' 
-          : isBlade ? 'BLADE' 
-          : isPin ? 'PIN' 
-          : isCorner ? 'CORNER_CUT' 
-          : isCenter ? 'CENTER_PUNCH' 
+        const partType: PartCategoryType = isDie ? 'DIE'
+          : isBlade ? 'BLADE'
+          : isPin ? 'PIN'
+          : isCorner ? 'CORNER_CUT'
+          : isCenter ? 'CENTER_PUNCH'
           : 'PUNCH';
 
-        const defaultPrice = isDie ? 22000 
-          : isBlade ? 28000 
-          : isPin ? 4800 
-          : isCorner ? 16500 
-          : 12500;
+        const shotLifeInShots = canonical.shotLifeMillion && canonical.shotLifeMillion > 0
+          ? Math.round(canonical.shotLifeMillion * 1_000_000)
+          : (existing?.expectedNewToolLife ?? 0);
+
+        const machineLineLabel: PartCostMasterItem['machineLine'] =
+          canonical.applicableLines.length === 1
+            ? canonical.applicableLines[0]
+            : (existing?.machineLine || 'ALL');
 
         if (existing) {
-          const thb = existing.newPurchasePrice ?? defaultPrice;
           return {
             ...existing,
             partNo: pm.partCode,
             partName: pm.partName,
             stage: pm.stageName,
-            drawingNo: pm.drawingNumber || pm.partCode,
+            drawingNo: canonical.drawingNumber,
             partType: existing.partType || partType,
-            newPurchasePrice: thb,
-            purchasePriceUsd: existing.purchasePriceUsd ?? Number((thb / 35.0).toFixed(2))
+            machineLine: machineLineLabel,
+            newPurchasePrice: canonical.purchasePriceThb,
+            purchasePriceUsd: canonical.purchasePriceUsd,
+            supplier: canonical.supplier,
+            expectedNewToolLife: shotLifeInShots,
+            nominalLengthMm: canonical.nominalLengthMm,
+            minAllowedLengthMm: canonical.minAllowedLengthMm,
+            maxRegrindCount: canonical.maxRegrindCount,
+            disposeAfterOneUse: canonical.disposeAfterOneUse
           };
         } else {
           return {
@@ -513,25 +541,25 @@ class CostSavingService {
             partName: pm.partName,
             stage: pm.stageName,
             partType,
-            machineLine: 'ALL',
-            newPurchasePrice: defaultPrice,
-            purchasePriceUsd: Number((defaultPrice / 35.0).toFixed(2)),
-            expectedNewToolLife: 15_000_000,
-            actualNewToolLife: 15_200_000,
-            supplier: 'MISUMI (THAILAND) CO., LTD.',
+            machineLine: machineLineLabel,
+            newPurchasePrice: canonical.purchasePriceThb,
+            purchasePriceUsd: canonical.purchasePriceUsd,
+            expectedNewToolLife: shotLifeInShots,
+            actualNewToolLife: shotLifeInShots,
+            supplier: canonical.supplier,
             currency: 'THB',
             effectiveDate: '2025-01-01',
-            drawingNo: pm.drawingNumber || pm.partCode,
-            nominalLengthMm: (pm as any).newSpecMm || 45.00,
-            minAllowedLengthMm: (pm as any).scrapLimitMm || 43.50,
-            maxRegrindCount: 12,
-            disposeAfterOneUse: false,
+            drawingNo: canonical.drawingNumber,
+            nominalLengthMm: canonical.nominalLengthMm,
+            minAllowedLengthMm: canonical.minAllowedLengthMm,
+            maxRegrindCount: canonical.maxRegrindCount,
+            disposeAfterOneUse: canonical.disposeAfterOneUse,
             priceRevisionHistory: [
               {
                 id: `REV-${pm.partCode}-001`,
                 revisionDate: '2025-01-01',
-                oldPrice: defaultPrice,
-                newPrice: defaultPrice,
+                oldPrice: canonical.purchasePriceThb,
+                newPrice: canonical.purchasePriceThb,
                 currency: 'THB',
                 changedBy: 'Auto Linked Part Master',
                 reason: 'Automatic sync from Part Master Dictionary',
@@ -595,6 +623,31 @@ class CostSavingService {
 
         list[existingIdx] = updated;
         safeStorage.setItem(STORAGE_KEYS.PART_COST_MASTERS, JSON.stringify(list));
+
+        // Bidirectional sync back to canonical PartMaster
+        try {
+          const pmList = storageService.getPartMasters();
+          const pmMatch = pmList.find(
+            p => p.partCode.toUpperCase() === item.partNo.toUpperCase() ||
+              (item.drawingNo && (p.drawingNumber || '').toUpperCase() === item.drawingNo.toUpperCase())
+          );
+          if (pmMatch) {
+            const rate = storageService.getUsdExchangeRate();
+            const thb = Number(item.newPurchasePrice || 0);
+            const usd = item.purchasePriceUsd !== undefined && item.purchasePriceUsd > 0
+              ? Number(item.purchasePriceUsd)
+              : (thb > 0 ? Number((thb / rate).toFixed(2)) : 0);
+            storageService.savePartMaster({
+              ...pmMatch,
+              purchasePriceThb: thb,
+              purchasePriceUsd: usd,
+              supplier: item.supplier || pmMatch.supplier
+            });
+          }
+        } catch {
+          // Ignore sync failure
+        }
+
         this.notify();
         return { success: true, message: `อัปเดต Part Cost Master "${item.partNo}" สำเร็จ`, data: updated };
       } else {

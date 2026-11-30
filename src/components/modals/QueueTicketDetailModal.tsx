@@ -14,6 +14,8 @@ import {
 import { RegrindWorkTicket } from '../../types/regrind';
 import { detectTubeSize } from '../common/LineFilteredPartCombobox';
 import { regrindService } from '../../services/regrindService';
+import { storageService } from '../../services/storageService';
+import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from '../../utils/statusHelper';
 import { MoldSurfaceGrinderAnimation } from '../animations/MoldSurfaceGrinderAnimation';
 import { useLanguage } from '../../i18n';
@@ -491,40 +493,75 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
           </div>
 
           {/* True Cost & Savings Financial Badge */}
-          <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-950/70 via-slate-950 to-cyan-950/70 border border-emerald-500/40 space-y-1.5 font-mono">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                <span>💰</span>
-                <span>{isEn ? 'True Cost & Net Savings Summary' : 'สรุปต้นทุนจริง & ยอดเงินประหยัด (True Cost & Net Saving)'}</span>
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-[#00FF7F] font-black border border-emerald-500/40">
-                {(ticket.netSavingPct || 95.95)}% {isEn ? 'Saved' : 'ประหยัด'}
-              </span>
-            </div>
+          {(() => {
+            const pm = storageService.getPartMasters().find(
+              p => p.partCode === ticket.partCode || p.partName.trim().toLowerCase() === ticket.partName.trim().toLowerCase()
+            );
+            const canonical = pm
+              ? resolveCanonicalPartSpecs(pm, {
+                  lineId: ticket.lineId,
+                  exchangeRate: storageService.getUsdExchangeRate()
+                })
+              : undefined;
+            const qty = Math.max(1, ticket.quantity || 1);
+            const unitThb = ticket.newPartPricePerUnit !== undefined ? ticket.newPartPricePerUnit : (canonical?.purchasePriceThb ?? 0);
+            const unitUsd = ticket.newPartPriceUsd !== undefined ? ticket.newPartPriceUsd : (canonical?.purchasePriceUsd ?? 0);
+            const totalNewThb = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((unitThb * qty).toFixed(2));
+            const totalNewUsd = unitUsd > 0 ? Number((unitUsd * qty).toFixed(2)) : 0;
+            const trueCost = ticket.totalTrueCost !== undefined
+              ? ticket.totalTrueCost
+              : (ticket.laborHours ? Math.round(ticket.laborHours * 180 + 320) : 506.50);
+            const netSaving = ticket.netSavingTHB !== undefined
+              ? ticket.netSavingTHB
+              : (totalNewThb > 0 ? Math.max(0, totalNewThb - trueCost) : 0);
+            const savingPct = ticket.netSavingPct !== undefined
+              ? ticket.netSavingPct
+              : (totalNewThb > 0 ? Number(((netSaving / totalNewThb) * 100).toFixed(2)) : 0);
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-              <div className="p-2 rounded-lg bg-slate-900 border border-white/5">
-                <span className="text-[10px] text-slate-400 block font-sans">{isEn ? 'True Regrind Cost' : 'ต้นทุนเจียรจริง'}</span>
-                <strong className="text-xs text-cyan-300 font-bold">
-                  ฿{(ticket.totalTrueCost || (ticket.laborHours ? Math.round(ticket.laborHours * 180 + 320) : 506.50)).toLocaleString()}
-                </strong>
-              </div>
+            return (
+              <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-950/70 via-slate-950 to-cyan-950/70 border border-emerald-500/40 space-y-1.5 font-mono">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <span>💰</span>
+                    <span>{isEn ? 'True Cost & Net Savings Summary' : 'สรุปต้นทุนจริง & ยอดเงินประหยัด (True Cost & Net Saving)'}</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-[#00FF7F] font-black border border-emerald-500/40">
+                    {totalNewThb > 0 ? `${savingPct}% ${isEn ? 'Saved' : 'ประหยัด'}` : (isEn ? 'Price Not Set' : 'ยังไม่ระบุราคา')}
+                  </span>
+                </div>
 
-              <div className="p-2 rounded-lg bg-slate-900 border border-white/5">
-                <span className="text-[10px] text-slate-400 block font-sans">{isEn ? 'New Part Value' : 'ราคาชิ้นงานใหม่'}</span>
-                <strong className="text-xs text-white font-bold">
-                  ฿{(ticket.newPartPriceTotal || ((ticket.quantity || 1) * 12500)).toLocaleString()}
-                </strong>
-              </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                  <div className="p-2 rounded-lg bg-slate-900 border border-white/5">
+                    <span className="text-[10px] text-slate-400 block font-sans">{isEn ? 'True Regrind Cost' : 'ต้นทุนเจียรจริง'}</span>
+                    <strong className="text-xs text-cyan-300 font-bold">
+                      ฿{trueCost.toLocaleString()}
+                    </strong>
+                  </div>
 
-              <div className="p-2 rounded-lg bg-slate-900 border border-emerald-500/30 col-span-2 sm:col-span-1">
-                <span className="text-[10px] text-emerald-400 block font-sans font-bold">{isEn ? 'Net Savings' : 'ยอดประหยัดสุทธิ'}</span>
-                <strong className="text-xs text-[#00FF7F] font-black">
-                  ฿{(ticket.netSavingTHB || Math.max(0, (ticket.newPartPriceTotal || ((ticket.quantity || 1) * 12500)) - (ticket.totalTrueCost || 506.50))).toLocaleString()}
-                </strong>
+                  <div className="p-2 rounded-lg bg-slate-900 border border-white/5">
+                    <span className="text-[10px] text-slate-400 block font-sans">{isEn ? 'New Part Value' : 'ราคาชิ้นงานใหม่'}</span>
+                    {totalNewThb > 0 ? (
+                      <strong className="text-xs text-white font-bold">
+                        ฿{totalNewThb.toLocaleString()}
+                        {totalNewUsd > 0 && <span className="text-[10px] text-sky-400 ml-1">(${totalNewUsd.toLocaleString()})</span>}
+                      </strong>
+                    ) : (
+                      <strong className="text-xs text-slate-400 font-bold">
+                        ฿0 <span className="text-[10px] text-amber-400 font-sans">({isEn ? 'Not set' : 'ยังไม่ระบุราคา'})</span>
+                      </strong>
+                    )}
+                  </div>
+
+                  <div className="p-2 rounded-lg bg-slate-900 border border-emerald-500/30 col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-emerald-400 block font-sans font-bold">{isEn ? 'Net Savings' : 'ยอดประหยัดสุทธิ'}</span>
+                    <strong className={`text-xs font-black ${totalNewThb > 0 ? 'text-[#00FF7F]' : 'text-slate-400'}`}>
+                      ฿{netSaving.toLocaleString()}
+                    </strong>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Action Bar */}
           <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">

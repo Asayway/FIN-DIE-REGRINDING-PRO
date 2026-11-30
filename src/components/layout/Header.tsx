@@ -37,7 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex items-center gap-2">
               <h1 className="font-black text-xs sm:text-sm tracking-wider uppercase text-white font-sans flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.9)] inline-block"></span>
-                {t('header.title', { defaultValue: 'FinDie Regrind Pro' })}
+                {t('header.title', { defaultValue: 'HE REGRINDING PRO' })}
               </h1>
               <span className="hidden md:inline-block text-[10px] text-slate-400 border-l border-white/15 pl-2">
                 {t('header.subtitle', { defaultValue: 'FIN DIE TOOLING SHARPENING & REGRINDING LIFECYCLE' })}
