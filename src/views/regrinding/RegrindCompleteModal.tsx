@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { RegrindWorkTicket } from '../../types/regrind';
 import { regrindService } from '../../services/regrindService';
+import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
 import { ToolingPicThumbnail } from '../../components/regrind/ToolingPicThumbnail';
-import { Ruler, ShieldCheck, AlertTriangle, CheckCircle2, X, Layers, Sparkles } from 'lucide-react';
+import { Ruler, ShieldCheck, AlertTriangle, CheckCircle2, X, Layers } from 'lucide-react';
 
 interface RegrindCompleteModalProps {
   ticket: RegrindWorkTicket;
@@ -46,6 +47,7 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
   const [technicianName, setTechnicianName] = useState<string>(ticket.assignedTechnician || currentUserName);
   const [verifiedBy, setVerifiedBy] = useState<string>(ticket.verifiedBy || 'Anan Chaikit (Manager/QC)');
   const [remarks, setRemarks] = useState<string>('');
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
     if (ticket) {
@@ -84,6 +86,23 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
   const stdMinRate = matchedMaster?.grindMinMm ?? matchedMaster?.grindingAmountPerTimeMm ?? 0;
   const stdMaxRate = matchedMaster?.grindMaxMm ?? stdMinRate;
 
+  const qty = Math.max(1, ticket.quantity || 1);
+  const unitPriceThb = ticket.newPartPricePerUnit ?? matchedMaster?.unitPriceThb ?? 0;
+  const scrapValuation = (isOutOfSpec || isExceedMaxCycles)
+    ? CostSavingCalculationService.evaluateScrapCostValuation({
+        unitNewPriceThb: unitPriceThb,
+        unitNewPriceUsd: ticket.newPartPriceUsd ?? 0,
+        quantity: qty,
+        nominalLengthMm: ticket.nominalLengthMm ?? matchedMaster?.nominalLengthMm ?? 0,
+        minAllowedLengthMm: minLimit,
+        previousLengthMm: ticket.previousLengthMm ?? 0,
+        regrindCountBefore: ticket.regrindCountBefore ?? 0,
+        maxRegrindAllowed: maxCycles,
+        isNonRegrindable: matchedMaster ? (!matchedMaster.regrindAllowed || matchedMaster.disposeAfterOneUse) : false,
+        defectReason: ticket.defectReason
+      })
+    : null;
+
   // Auto calculate when grind depth changes
   const handleGrindDepthChange = (val: number) => {
     const clampedVal = Math.max(0, val);
@@ -105,9 +124,10 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!technicianName.trim()) {
-      alert('กรุณากรอกชื่อช่างผู้ดำเนินการเจียร');
+      setValidationError('กรุณากรอกชื่อช่างผู้ดำเนินการเจียร');
       return;
     }
+    setValidationError(null);
 
     const finalMaterial = isCustomMaterial ? (customMaterialText.trim() || 'SKD11') : toolMaterial;
 
@@ -159,7 +179,7 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
 
         {/* Realtime Dimension Warning / Pass Banner */}
         {isOutOfSpec || isExceedMaxCycles ? (
-          <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-600/80 text-rose-200 text-xs space-y-1 shadow-inner">
+          <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-600/80 text-rose-200 text-xs space-y-2 shadow-inner">
             <div className="font-bold flex items-center gap-1.5 text-rose-300">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 text-rose-400" />
               <span>แจ้งเตือน: ขนาดต่ำกว่าเกณฑ์มาตรฐาน (Out of Spec / Over Limit)</span>
@@ -168,8 +188,30 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
               {isOutOfSpec && `• ความยาวคงเหลือ ${remainingLength.toFixed(2)} mm ต่ำกว่าขีดจำกัดขั้นต่ำ (${minLimit.toFixed(2)} mm)`}
               {isExceedMaxCycles && ` • เจียรครั้งที่ ${nextRegrindCycle} เกินรอบสูงสุด (${ticket.maxRegrindAllowed} ครั้ง)`}
             </p>
+            {scrapValuation && (
+              <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-rose-500/30 text-[11px] font-mono tabular-nums">
+                <div className="bg-[#0B1220] px-2.5 py-1.5 rounded-lg border border-rose-500/30">
+                  <span className="block text-[9.5px] text-slate-400">ค่าซ่อม / ยอดประหยัด</span>
+                  <span className="font-bold text-slate-200">฿0 (0%)</span>
+                </div>
+                <div className="bg-[#0B1220] px-2.5 py-1.5 rounded-lg border border-amber-500/30">
+                  <span className="block text-[9.5px] text-slate-400">งบจัดซื้อใหม่ ({qty} ชิ้น)</span>
+                  <span className="font-bold text-amber-300">฿{scrapValuation.replacementCostThb.toLocaleString()}</span>
+                </div>
+                <div className="bg-[#0B1220] px-2.5 py-1.5 rounded-lg border border-rose-500/40">
+                  <span className="block text-[9.5px] text-slate-400">
+                    {scrapValuation.scrapClassification === 'NORMAL_EOL'
+                      ? 'หมดอายุใช้งาน (EOL)'
+                      : `สูญเสียก่อนกำหนด (${scrapValuation.remainingLifePctBeforeScrap}%)`}
+                  </span>
+                  <span className="font-bold text-rose-300">
+                    ฿{scrapValuation.prematureScrapLossThb.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            )}
             <p className="font-semibold text-rose-300 text-[11px] pt-0.5">
-              * ระบบจะบันทึกสถานะเป็น "ทิ้ง (Scrap)" และสร้างใบขอสั่งซื้อ (PR) ไปยังฝ่ายจัดซื้ออัตโนมัติ
+              * ระบบจะบันทึกสถานะเป็น "ทิ้ง (Scrap)" ไม่คิดต้นทุนงานเจียร และสร้างใบขอสั่งซื้อ (PR) อัตโนมัติ
             </p>
           </div>
         ) : (
@@ -434,6 +476,13 @@ export const RegrindCompleteModal: React.FC<RegrindCompleteModalProps> = ({
               placeholder="เช่น เจียรด้วยหิน Diamond CBN ละเอียดพิเศษ คืนสต๊อกพร้อมใช้"
             />
           </div>
+
+          {validationError && (
+            <div className="p-2.5 rounded-lg bg-rose-950/80 border border-rose-500/70 text-rose-200 text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex items-center justify-end gap-2.5 pt-2.5 border-t border-slate-800">

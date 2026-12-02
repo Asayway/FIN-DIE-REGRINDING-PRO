@@ -251,7 +251,10 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
   const handleExportCSV = () => {
     if (filteredHistory.length === 0) {
-      alert(isEnglish ? 'No records available to export to CSV' : 'ไม่มีข้อมูลสำหรับส่งออก CSV');
+      setNotification({
+        type: 'warning',
+        message: isEnglish ? 'No records available to export to CSV' : 'ไม่มีข้อมูลสำหรับส่งออก CSV'
+      });
       return;
     }
 

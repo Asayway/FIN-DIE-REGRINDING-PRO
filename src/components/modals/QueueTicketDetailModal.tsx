@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Flame,
   Calendar as CalendarIcon,
@@ -9,7 +9,8 @@ import {
   Edit2,
   Trash2,
   FileText,
-  Zap
+  Zap,
+  AlertTriangle
 } from 'lucide-react';
 import { RegrindWorkTicket } from '../../types/regrind';
 import { detectTubeSize } from '../common/LineFilteredPartCombobox';
@@ -44,6 +45,8 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
 }) => {
   const { language } = useLanguage();
   const isEn = language === 'EN' || language === 'DUAL';
+  const [actionNotice, setActionNotice] = useState<{ type: 'info' | 'warning' | 'error'; message: string } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{ type: 'REOPEN' | 'SCRAP' } | null>(null);
 
   if (!ticket) return null;
 
@@ -146,6 +149,29 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
 
         {/* Body */}
         <div className="p-4 space-y-3.5 text-xs max-h-[82vh] overflow-y-auto custom-scrollbar">
+          {actionNotice && (
+            <div
+              className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                actionNotice.type === 'warning'
+                  ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                  : actionNotice.type === 'error'
+                  ? 'bg-rose-950/60 border-rose-500/50 text-rose-200'
+                  : 'bg-cyan-950/60 border-cyan-500/50 text-cyan-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{actionNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionNotice(null)}
+                className="p-0.5 rounded hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {/* Same-day Queue Switcher Bar */}
           {sameDayTickets.length > 1 && onSelectTicket && (
             <div className="p-2 rounded-xl bg-slate-950/80 border border-white/10 space-y-1">
@@ -332,22 +358,17 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
                 disabled={!isReady && !isCompleted}
                 onClick={() => {
                   if (ticket.status === 'COMPLETED') {
-                    if (window.confirm(isEn ? 'This ticket is closed. Reopen for rework?' : 'ใบงานนี้ปิดแล้ว ต้องการเปิดงานซ่อมใหม่ (Reopen) หรือไม่?')) {
-                      const res = regrindService.reopenTicket(ticket.id, isEn ? 'Reopened by user' : 'เปิดงานซ่อมใหม่โดยผู้ใช้งาน');
-                      if (res.success && onSelectTicket) {
-                        onSelectTicket({ ...ticket, status: 'IN_PROCESS' });
-                      }
-                      alert(res.message);
-                    }
+                    setPendingConfirm({ type: 'REOPEN' });
                     return;
                   }
 
                   if (!isReady) {
-                    alert(
-                      isEn
-                        ? '⚠️ Please mark the ticket "Ready QC" before completing QC inspection.'
-                        : '⚠️ ขั้นตอนตรวจรับ QC จะดำเนินการได้หลังจากพนักงานกดยืนยันสถานะ "งานเจียรเสร็จแล้ว" ก่อนเท่านั้น'
-                    );
+                    setActionNotice({
+                      type: 'warning',
+                      message: isEn
+                        ? 'Please mark the ticket "Ready QC" before completing QC inspection.'
+                        : 'ขั้นตอนตรวจรับ QC จะดำเนินการได้หลังจากพนักงานกดยืนยันสถานะ "งานเจียรเสร็จแล้ว" ก่อนเท่านั้น'
+                    });
                     return;
                   }
 
@@ -382,17 +403,7 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
               {/* 5. Scrap */}
               <button
                 type="button"
-                onClick={() => {
-                  if (window.confirm(isEn ? `Confirm scrap/cancel ticket ${ticket.jobCode} (${ticket.partName})?` : `ยืนยันการคัดทิ้ง / ยกเลิกใบงาน ${ticket.jobCode} (${ticket.partName})?`)) {
-                    regrindService.scrapItem(
-                      ticket.id,
-                      ticket.defectReason || 'OUT_OF_TOLERANCE',
-                      isEn ? 'Scrapped / Cancelled (Scrap limit reached or damaged)' : 'คัดทิ้ง / ยกเลิก (ครบลิมิตเจียรหรือชำรุด)',
-                      ticket.assignedTechnician || 'Technician'
-                    );
-                    if (onSelectTicket) onSelectTicket({ ...ticket, status: 'SCRAP', isScrapped: true, isEmergency: false });
-                  }
-                }}
+                onClick={() => setPendingConfirm({ type: 'SCRAP' })}
                 className={`px-2 py-1.5 rounded-lg border flex items-center justify-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
                   isScrap
                     ? 'bg-rose-950 text-rose-200 border-rose-500 shadow-md font-bold'
@@ -696,13 +707,7 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (ticket.status === 'COMPLETED') {
-                          if (window.confirm(isEn ? 'This job is closed. Reopen for rework?' : 'ใบงานนี้ปิดแล้ว ต้องการเปิดงานซ่อมใหม่ (Reopen) หรือไม่?')) {
-                            const res = regrindService.reopenTicket(ticket.id, isEn ? 'Reopened by user' : 'เปิดงานซ่อมใหม่โดยผู้ใช้งาน');
-                            if (res.success && onSelectTicket) {
-                              onSelectTicket({ ...ticket, status: 'IN_PROCESS' });
-                            }
-                            alert(res.message);
-                          }
+                          setPendingConfirm({ type: 'REOPEN' });
                           return;
                         }
 
@@ -743,6 +748,94 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* In-App Confirmation Overlay */}
+        {pendingConfirm && (
+          <div
+            className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 text-xs">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`p-2 rounded-xl border shrink-0 ${
+                    pendingConfirm.type === 'SCRAP'
+                      ? 'bg-rose-950/60 border-rose-500/40 text-rose-400'
+                      : 'bg-amber-950/60 border-amber-500/40 text-amber-400'
+                  }`}
+                >
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-black text-white">
+                    {pendingConfirm.type === 'SCRAP'
+                      ? (isEn ? 'Confirm Scrap / Cancel Ticket' : 'ยืนยันการคัดทิ้ง / ยกเลิกใบงาน')
+                      : (isEn ? 'Reopen Closed Job' : 'เปิดงานซ่อมใหม่ (Reopen)')}
+                  </h4>
+                  <p className="text-slate-300 leading-relaxed">
+                    {pendingConfirm.type === 'SCRAP'
+                      ? (isEn
+                          ? `Confirm scrap/cancel ticket ${ticket.jobCode} (${ticket.partName})?`
+                          : `ยืนยันการคัดทิ้ง / ยกเลิกใบงาน ${ticket.jobCode} (${ticket.partName}) ใช่หรือไม่?`)
+                      : (isEn
+                          ? 'This ticket is closed. Reopen for rework?'
+                          : 'ใบงานนี้ปิดแล้ว ต้องการเปิดงานซ่อมใหม่ (Reopen) หรือไม่?')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  {isEn ? 'Cancel' : 'ยกเลิก'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingConfirm.type === 'REOPEN') {
+                      const res = regrindService.reopenTicket(
+                        ticket.id,
+                        isEn ? 'Reopened by user' : 'เปิดงานซ่อมใหม่โดยผู้ใช้งาน'
+                      );
+                      if (res.success && onSelectTicket) {
+                        onSelectTicket({ ...ticket, status: 'IN_PROCESS' });
+                      }
+                      setActionNotice({
+                        type: res.success ? 'info' : 'error',
+                        message: res.message
+                      });
+                    } else {
+                      regrindService.scrapItem(
+                        ticket.id,
+                        ticket.defectReason || 'OUT_OF_TOLERANCE',
+                        isEn
+                          ? 'Scrapped / Cancelled (Scrap limit reached or damaged)'
+                          : 'คัดทิ้ง / ยกเลิก (ครบลิมิตเจียรหรือชำรุด)',
+                        ticket.assignedTechnician || 'Technician'
+                      );
+                      if (onSelectTicket) {
+                        onSelectTicket({ ...ticket, status: 'SCRAP', isScrapped: true, isEmergency: false });
+                      }
+                    }
+                    setPendingConfirm(null);
+                  }}
+                  className={`px-4 py-1.5 rounded-xl font-bold text-white cursor-pointer whitespace-nowrap ${
+                    pendingConfirm.type === 'SCRAP'
+                      ? 'bg-rose-600 hover:bg-rose-500'
+                      : 'bg-amber-600 hover:bg-amber-500'
+                  }`}
+                >
+                  {pendingConfirm.type === 'SCRAP'
+                    ? (isEn ? 'Confirm Scrap' : 'ยืนยันคัดทิ้ง')
+                    : (isEn ? 'Confirm Reopen' : 'ยืนยันเปิดงานใหม่')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

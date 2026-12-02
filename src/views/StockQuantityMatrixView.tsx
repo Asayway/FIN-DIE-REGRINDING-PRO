@@ -135,6 +135,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
 
   // Stage Grouping Manager Modal State
   const [isStageManagerOpen, setIsStageManagerOpen] = useState(false);
+  const [isDiscardConfirmOpen, setIsDiscardConfirmOpen] = useState(false);
 
   const loadData = () => {
     setLines(storageService.getLineConfigs());
@@ -462,10 +463,16 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
   // Cancel Edit
   const handleCancelEdit = () => {
     if (hasUnsavedChanges) {
-      if (!window.confirm(isEn ? 'You have unsaved changes. Discard changes?' : 'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการยกเลิกใช่หรือไม่?')) {
-        return;
-      }
+      setIsDiscardConfirmOpen(true);
+      return;
     }
+    setIsEditing(false);
+    setEditValues({});
+    setHasUnsavedChanges(false);
+  };
+
+  const handleConfirmDiscard = () => {
+    setIsDiscardConfirmOpen(false);
     setIsEditing(false);
     setEditValues({});
     setHasUnsavedChanges(false);
@@ -2164,6 +2171,48 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
           isOpen={isStageManagerOpen}
           onClose={() => setIsStageManagerOpen(false)}
         />
+      )}
+
+      {/* Discard Unsaved Changes Modal */}
+      {isDiscardConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="bg-[#0f172a] border border-amber-500/40 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-400 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black text-white">
+                  {isEn ? 'Discard Unsaved Changes?' : 'ยกเลิกการแก้ไขที่ยังไม่บันทึก?'}
+                </h4>
+                <p className="text-slate-300 leading-relaxed">
+                  {isEn
+                    ? 'You have unsaved changes. Discard changes and exit edit mode?'
+                    : 'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการยกเลิกใช่หรือไม่?'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setIsDiscardConfirmOpen(false)}
+                className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer whitespace-nowrap"
+              >
+                {isEn ? 'Keep Editing' : 'กลับไปแก้ไขต่อ'}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDiscard}
+                className="px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer whitespace-nowrap"
+              >
+                {isEn ? 'Discard Changes' : 'ยืนยันละทิ้งการแก้ไข'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

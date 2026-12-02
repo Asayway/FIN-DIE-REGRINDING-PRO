@@ -1038,7 +1038,7 @@ class CostSavingService {
     transactions: RegrindingTransactionItem[],
     metrics: CostSummaryMetrics,
     periodLabel: string = 'All-Time'
-  ): void {
+  ): { success: boolean; message?: string } {
     try {
       const wb = XLSX.utils.book_new();
 
@@ -1109,13 +1109,14 @@ class CostSavingService {
 
       // Trigger browser download
       XLSX.writeFile(wb, `FinDie_Cost_Saving_Report_${periodLabel.replace(/\s+/g, '_')}_${Date.now()}.xlsx`);
+      return { success: true };
     } catch (err: any) {
       console.error('Excel Export Error:', err);
-      alert(`ไม่สามารถส่งออก Excel ได้: ${err.message}`);
+      return { success: false, message: `ไม่สามารถส่งออก Excel ได้: ${err.message}` };
     }
   }
 
-  public exportToCsv(transactions: RegrindingTransactionItem[]): void {
+  public exportToCsv(transactions: RegrindingTransactionItem[]): { success: boolean; message?: string } {
     try {
       const headers = [
         'Repair_ID',
@@ -1190,9 +1191,10 @@ class CostSavingService {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      return { success: true };
     } catch (err: any) {
       console.error('CSV Export Error:', err);
-      alert(`ไม่สามารถส่งออก CSV ได้: ${err.message}`);
+      return { success: false, message: `ไม่สามารถส่งออก CSV ได้: ${err.message}` };
     }
   }
 }

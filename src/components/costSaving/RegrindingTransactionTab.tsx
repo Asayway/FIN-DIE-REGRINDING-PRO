@@ -46,6 +46,7 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
 
   // Delete Confirm State
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Filtered transactions
   const filtered = useMemo(() => {
@@ -67,14 +68,16 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
     });
   }, [transactions, searchTerm, lineFilter, qualityFilter, lifeStatusFilter]);
 
-  const handleDelete = (id: string) => {
-    if (confirm('คุณแน่ใจหรือไม่ว่าต้องการลบรายการธุรกรรมการเจียรนี้? ข้อมูลการคำนวณจะถูกลบออกจากระบบ')) {
-      const res = costSavingService.deleteTransaction(id);
-      if (res.success) {
-        onRefresh();
-      } else {
-        alert(res.message);
-      }
+  const handleConfirmDelete = () => {
+    if (!deletingId) return;
+    const res = costSavingService.deleteTransaction(deletingId);
+    if (res.success) {
+      setErrorMsg(null);
+      setDeletingId(null);
+      onRefresh();
+    } else {
+      setDeletingId(null);
+      setErrorMsg(res.message);
     }
   };
 
@@ -95,7 +98,22 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
 
   return (
     <div className="space-y-4 animate-fadeIn">
-      
+      {errorMsg && (
+        <div className="p-3 rounded-2xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-rose-300 hover:text-white px-2 py-0.5 rounded bg-white/5 cursor-pointer"
+          >
+            ปิด
+          </button>
+        </div>
+      )}
+
       {/* Top Filter and Add Bar */}
       <div className="bg-[#0c1018]/90 border border-white/10 rounded-3xl p-4 shadow-xl backdrop-blur-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 flex-1">
@@ -284,7 +302,7 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDelete(t.id)}
+                            onClick={() => setDeletingId(t.id)}
                             className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-all cursor-pointer"
                             title="ลบรายการนี้"
                           >
@@ -314,6 +332,44 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
         initialTransaction={editingTransaction}
         onSaved={() => onRefresh()}
       />
+
+      {/* In-App Delete Confirmation Modal */}
+      {deletingId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="bg-[#0f172a] border border-rose-500/40 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-400 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-black text-white">ยืนยันการลบรายการธุรกรรมการเจียร</h4>
+                <p className="text-slate-300 leading-relaxed">
+                  คุณแน่ใจหรือไม่ว่าต้องการลบรายการธุรกรรมการเจียรนี้? ข้อมูลการคำนวณจะถูกลบออกจากระบบ
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setDeletingId(null)}
+                className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer whitespace-nowrap"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer whitespace-nowrap"
+              >
+                ยืนยันลบรายการ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

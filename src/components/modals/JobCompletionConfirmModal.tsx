@@ -51,6 +51,7 @@ export const JobCompletionConfirmModal: React.FC<JobCompletionConfirmModalProps>
     isEn ? 'Good quality — sharpened cleanly within standard spec' : 'คุณภาพดี ลับคมเรียบร้อยได้สเปคมาตรฐาน'
   );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   if (!isOpen || !ticket) return null;
 
@@ -62,6 +63,7 @@ export const JobCompletionConfirmModal: React.FC<JobCompletionConfirmModalProps>
   const minSpecMm = ticket.minAllowedLengthMm ?? 65.0;
 
   const handleConfirm = () => {
+    setSubmitError(null);
     setIsSubmitting(true);
     try {
       const res = regrindService.confirmJobCompletionWithQcPass(
@@ -79,11 +81,11 @@ export const JobCompletionConfirmModal: React.FC<JobCompletionConfirmModalProps>
         onSuccess(res.message);
         onClose();
       } else {
-        alert(res.message);
+        setSubmitError(res.message);
       }
     } catch (err) {
       console.error('JobCompletionConfirmModal error:', err);
-      alert(isEn ? 'Failed to save QC confirmation. Please try again.' : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง');
+      setSubmitError(isEn ? 'Failed to save QC confirmation. Please try again.' : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง');
     } finally {
       setIsSubmitting(false);
     }
@@ -285,6 +287,13 @@ export const JobCompletionConfirmModal: React.FC<JobCompletionConfirmModalProps>
               />
             </div>
           </div>
+
+          {submitError && (
+            <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/60 text-rose-200 text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
         </div>
 
         {/* Modal Footer */}

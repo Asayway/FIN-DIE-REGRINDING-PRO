@@ -44,13 +44,18 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({ onNaviga
     setTimeout(() => setSuccessMsg(null), 4000);
   };
 
+  const [isResetSeedModalOpen, setIsResetSeedModalOpen] = useState(false);
+
   const handleResetSeed = () => {
-    if (window.confirm('คุณแน่ใจหรือไม่ว่าต้องการรีเซ็ตข้อมูลทั้งหมดกลับเป็นค่าเริ่มต้นจากไฟล์ Excel (31.01.2025)? ข้อมูลการแก้ไขและการป้อนสโตรกล่าสุดจะถูกกู้คืนเป็นค่าเริ่มต้นของโรงงาน')) {
-      storageService.resetToSeedData();
-      setSettings(storageService.getSettings());
-      setSuccessMsg('รีเซ็ตข้อมูลระบบกลับสู่ชุดข้อมูล Excel (31.01.2025) สำเร็จแล้ว!');
-      setTimeout(() => setSuccessMsg(null), 4000);
-    }
+    setIsResetSeedModalOpen(true);
+  };
+
+  const handleConfirmResetSeed = () => {
+    storageService.resetToSeedData();
+    setSettings(storageService.getSettings());
+    setIsResetSeedModalOpen(false);
+    setSuccessMsg('รีเซ็ตข้อมูลระบบกลับสู่ชุดข้อมูล Excel (31.01.2025) สำเร็จแล้ว!');
+    setTimeout(() => setSuccessMsg(null), 4000);
   };
 
   const [isGoLiveModalOpen, setIsGoLiveModalOpen] = useState(false);
@@ -466,6 +471,46 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({ onNaviga
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>ยืนยันตามเลขมิเตอร์ที่ป้อนแยกรายไลน์ (EXECUTE CUSTOM SET 0)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Seed Confirmation Modal */}
+      {isResetSeedModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 font-sans animate-fadeIn"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="liquid-glass-card border border-rose-500/40 bg-slate-950/95 max-w-md w-full rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/30 shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="font-bold text-base text-white font-thai">
+                  ยืนยันการรีเซ็ตข้อมูลระบบ (Reset to Seed Data)
+                </h3>
+                <p className="text-xs text-slate-300 font-thai leading-relaxed">
+                  คุณแน่ใจหรือไม่ว่าต้องการรีเซ็ตข้อมูลทั้งหมดกลับเป็นค่าเริ่มต้นจากไฟล์ Excel (31.01.2025)? ข้อมูลการแก้ไขและการป้อนสโตรกล่าสุดจะถูกกู้คืนเป็นค่าเริ่มต้นของโรงงาน
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setIsResetSeedModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer whitespace-nowrap"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResetSeed}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer whitespace-nowrap"
+              >
+                ยืนยันรีเซ็ตข้อมูลทั้งหมด
               </button>
             </div>
           </div>

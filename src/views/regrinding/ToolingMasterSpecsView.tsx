@@ -83,6 +83,7 @@ export const ToolingMasterSpecsView: React.FC<ToolingMasterSpecsViewProps> = () 
   const [editTargetStd, setEditTargetStd] = useState<PartLifeStandard | null>(null);
   const [deleteTargetStd, setDeleteTargetStd] = useState<PartLifeStandard | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [addModalError, setAddModalError] = useState<string | null>(null);
   
   // Maps standard.id -> { field: value } (supports number, boolean, string)
   const [editValues, setEditValues] = useState<Record<string, Record<string, number | boolean | string>>>({});
@@ -256,9 +257,10 @@ export const ToolingMasterSpecsView: React.FC<ToolingMasterSpecsViewProps> = () 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStd.partName.trim() || !newStd.partCode.trim()) {
-      alert('กรุณากรอก Part Name และ Part Code');
+      setAddModalError('กรุณากรอก Part Name และ Part Code');
       return;
     }
+    setAddModalError(null);
 
     const newId = `STD-${newStd.material}-${newStd.partCode.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-4)}`;
     const createdStandard: PartLifeStandard = {
@@ -1354,10 +1356,20 @@ export const ToolingMasterSpecsView: React.FC<ToolingMasterSpecsViewProps> = () 
                 </label>
               </div>
 
+              {addModalError && (
+                <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-500/60 text-rose-200 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{addModalError}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setAddModalError(null);
+                    setShowAddModal(false);
+                  }}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold transition-colors"
                 >
                   ยกเลิก (Cancel)

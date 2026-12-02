@@ -1194,7 +1194,22 @@ class RegrindService {
     const isExceededMaxCycles = nextRegrindCount > maxCycles;
 
     if (isUnderDimensionLimit || isExceededMaxCycles) {
-      // Force Auto-Scrap
+      // Force Auto-Scrap with MRO Scrap & Replacement Valuation
+      const qty = Math.max(1, ticket.quantity || 1);
+      const unitPriceThb = ticket.newPartPricePerUnit ?? master?.unitPriceThb ?? 0;
+      const scrapVal = CostSavingCalculationService.evaluateScrapCostValuation({
+        unitNewPriceThb: unitPriceThb,
+        unitNewPriceUsd: ticket.newPartPriceUsd ?? 0,
+        quantity: qty,
+        nominalLengthMm: ticket.nominalLengthMm ?? master?.nominalLengthMm ?? 0,
+        minAllowedLengthMm: minLimit,
+        previousLengthMm: ticket.previousLengthMm ?? 0,
+        regrindCountBefore: ticket.regrindCountBefore ?? 0,
+        maxRegrindAllowed: maxCycles,
+        isNonRegrindable: master ? (!master.regrindAllowed || master.disposeAfterOneUse) : false,
+        defectReason: ticket.defectReason
+      });
+
       ticket.status = 'SCRAP';
       ticket.isScrapped = true;
       ticket.scrapReason = isUnderDimensionLimit
@@ -1204,12 +1219,23 @@ class RegrindService {
         : (isEn
             ? `Regrind cycles (${nextRegrindCount}) exceeded max limit (${maxCycles} cycles)`
             : `จำนวนรอบเจียร (${nextRegrindCount}) เกินขีดจำกัดสูงสุด (${maxCycles} ครั้ง)`);
-      
+      ticket.laborHours = 0;
+      ticket.sparePartsCost = 0;
+      ticket.totalTrueCost = 0;
+      ticket.netSavingTHB = 0;
+      ticket.netSavingPct = 0;
+      ticket.newPartPricePerUnit = unitPriceThb;
+      ticket.newPartPriceTotal = scrapVal.replacementCostThb;
+      ticket.replacementCostThb = scrapVal.replacementCostThb;
+      ticket.prematureScrapLossThb = scrapVal.prematureScrapLossThb;
+      ticket.scrapClassification = scrapVal.scrapClassification;
+      ticket.remainingLifePctBeforeScrap = scrapVal.remainingLifePctBeforeScrap;
+
       // Generate Purchasing Requisition
       const prItem = this.createPurchasingRequisition({
         partName: ticket.partName,
         partCode: ticket.partCode,
-        quantity: 10,
+        quantity: qty,
         workTicketId: ticket.id,
         lineId: ticket.lineId,
         requestedBy: payload.technicianName,
@@ -1227,8 +1253,8 @@ class RegrindService {
 
       storageService.addAuditLog(
         'REGRIND',
-        `Tooling Scrapped: ${ticket.partName} (${ticket.jobCode}) under spec length (${payload.remainingLengthMm}mm < ${minLimit}mm). Auto-generated PR ${prItem.prNumber}`,
-        `ชิ้นส่วนหมดสเปค/ทิ้ง: ${ticket.partName} (${ticket.jobCode}) ความยาวต่ำกว่าเกณฑ์ (${payload.remainingLengthMm}mm < ${minLimit}mm) สร้างใบสั่งซื้อ PR ${prItem.prNumber}`,
+        `Tooling Scrapped: ${ticket.partName} (${ticket.jobCode}) under spec length (${payload.remainingLengthMm}mm < ${minLimit}mm). Replacement Cost ฿${scrapVal.replacementCostThb.toLocaleString()}, Premature Loss ฿${scrapVal.prematureScrapLossThb.toLocaleString()}. Auto-generated PR ${prItem.prNumber}`,
+        `ชิ้นส่วนหมดสเปค/ทิ้ง: ${ticket.partName} (${ticket.jobCode}) ความยาวต่ำกว่าเกณฑ์ (${payload.remainingLengthMm}mm < ${minLimit}mm) งบซื้อทดแทน ฿${scrapVal.replacementCostThb.toLocaleString()} มูลค่าสูญเสีย ฿${scrapVal.prematureScrapLossThb.toLocaleString()} สร้างใบสั่งซื้อ PR ${prItem.prNumber}`,
         ticket.lineId
       );
 
@@ -1236,8 +1262,8 @@ class RegrindService {
         success: true,
         status: 'SCRAP',
         message: isEn
-          ? `⚠️ Part below spec limit (${payload.remainingLengthMm.toFixed(2)}mm < ${minLimit.toFixed(2)}mm). Marked SCRAP and auto-issued PR ${prItem.prNumber}.`
-          : `⚠️ ชิ้นส่วนต่ำกว่ามาตรฐาน (${payload.remainingLengthMm.toFixed(2)}mm < ${minLimit.toFixed(2)}mm) ระบบได้เปลี่ยนเป็น "ทิ้ง (Scrap)" และส่งใบแจ้งจัดซื้อ ${prItem.prNumber} อัตโนมัติ`,
+          ? `⚠️ Part below spec limit (${payload.remainingLengthMm.toFixed(2)}mm < ${minLimit.toFixed(2)}mm). Marked SCRAP (฿0 repair saving, Replacement ฿${scrapVal.replacementCostThb.toLocaleString()}) and auto-issued PR ${prItem.prNumber}.`
+          : `⚠️ ชิ้นส่วนต่ำกว่ามาตรฐาน (${payload.remainingLengthMm.toFixed(2)}mm < ${minLimit.toFixed(2)}mm) บันทึกเป็น SCRAP (ไม่คิดค่าซ่อม/ประหยัด ฿0, งบซื้อใหม่ ฿${scrapVal.replacementCostThb.toLocaleString()}) และส่งใบแจ้งจัดซื้อ ${prItem.prNumber} อัตโนมัติ`,
         prNumber: prItem.prNumber
       };
     } else {

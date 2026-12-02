@@ -27,15 +27,17 @@ export const RegrindScrapModal: React.FC<RegrindScrapModalProps> = ({
   const [customReason, setCustomReason] = useState<string>('');
   const [technicianName, setTechnicianName] = useState<string>(ticket.assignedTechnician || currentUserName);
   const [reorderQuantity, setReorderQuantity] = useState<number>(10);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!technicianName.trim()) {
-      alert('กรุณากรอกชื่อผู้บันทึก');
+      setValidationError('กรุณากรอกชื่อผู้บันทึก');
       return;
     }
+    setValidationError(null);
 
     onConfirm({
       reasonCode,
@@ -155,11 +157,21 @@ export const RegrindScrapModal: React.FC<RegrindScrapModalProps> = ({
             <input
               type="text"
               value={technicianName}
-              onChange={e => setTechnicianName(e.target.value)}
+              onChange={e => {
+                setTechnicianName(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
               className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-rose-500"
               required
             />
           </div>
+
+          {validationError && (
+            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-600/60 text-rose-700 dark:text-rose-200 text-xs flex items-center gap-2">
+              <AlertOctagon className="w-4 h-4 shrink-0 text-rose-500" />
+              <span>{validationError}</span>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">

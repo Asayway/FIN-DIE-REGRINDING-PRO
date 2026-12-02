@@ -11,14 +11,36 @@
           }
           return true;
         };
+        var isBenignWsOrResizeNoise = function(val) {
+          var text = '';
+          try {
+            text = typeof val === 'string' ? val : (val && (val.message || String(val))) || '';
+          } catch (_) {}
+          return (
+            text.indexOf('WebSocket closed without opened') !== -1 ||
+            text.indexOf('failed to connect to websocket') !== -1 ||
+            text.indexOf('ResizeObserver loop') !== -1
+          );
+        };
         window.onerror = function(msg, url, line, col, err) {
-          console.warn('[Early Global Guard]:', msg, err);
+          if (!isBenignWsOrResizeNoise(msg) && !isBenignWsOrResizeNoise(err)) {
+            console.warn('[Early Global Guard]:', msg, err);
+          }
           return true;
         };
-        window.addEventListener('error', suppress, true);
+        window.addEventListener('error', function(e) {
+          var msg = e && (e.message || (e.error && e.error.message));
+          if (isBenignWsOrResizeNoise(msg)) {
+            suppress(e);
+            return true;
+          }
+          suppress(e);
+        }, true);
         window.addEventListener('unhandledrejection', function(e) {
           suppress(e);
-          console.warn('[Early Unhandled Rejection]:', e ? e.reason : 'unknown');
+          if (!isBenignWsOrResizeNoise(e ? e.reason : '')) {
+            console.warn('[Early Unhandled Rejection]:', e ? e.reason : 'unknown');
+          }
           return true;
         }, true);
 

@@ -2,10 +2,24 @@
 // Must execute before any other modules load
 
 if (typeof window !== 'undefined') {
+  const isBenignNoise = (val: unknown): boolean => {
+    let text = '';
+    try {
+      text = typeof val === 'string' ? val : (val as any)?.message || String(val || '');
+    } catch (_) {}
+    return (
+      text.includes('WebSocket closed without opened') ||
+      text.includes('failed to connect to websocket') ||
+      text.includes('ResizeObserver loop')
+    );
+  };
+
   // 1. Suppress uncaught global errors
   const originalOnError = window.onerror;
   window.onerror = function (message, source, lineno, colno, error) {
-    console.warn('[Global Safe Guard] Suppressed window error:', message, error);
+    if (!isBenignNoise(message) && !isBenignNoise(error)) {
+      console.warn('[Global Safe Guard] Suppressed window error:', message, error);
+    }
     if (typeof originalOnError === 'function') {
       try {
         originalOnError.call(window, message, source, lineno, colno, error);
@@ -18,7 +32,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'error',
     (event) => {
-      console.warn('[Global Safe Guard] Handled error event:', (event as any)?.message || event);
+      const msg = (event as any)?.message || (event as any)?.error?.message;
+      if (!isBenignNoise(msg)) {
+        console.warn('[Global Safe Guard] Handled error event:', msg || event);
+      }
       if (typeof event.preventDefault === 'function') event.preventDefault();
       if (typeof (event as any).stopImmediatePropagation === 'function') (event as any).stopImmediatePropagation();
     },
@@ -29,7 +46,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'unhandledrejection',
     (event) => {
-      console.warn('[Global Safe Guard] Handled unhandled rejection:', event.reason);
+      if (!isBenignNoise(event.reason)) {
+        console.warn('[Global Safe Guard] Handled unhandled rejection:', event.reason);
+      }
       if (typeof event.preventDefault === 'function') event.preventDefault();
       if (typeof (event as any).stopImmediatePropagation === 'function') (event as any).stopImmediatePropagation();
     },

@@ -46,7 +46,6 @@ import { DeleteConfirmationModal } from '../components/common/DeleteConfirmation
 import { StageManagementModal } from '../components/common/StageManagementModal';
 import { PartRegrindLadderModal } from '../components/common/Part3DBlueprintModal';
 import { PartQrLabelModal } from '../components/common/PartQrLabelModal';
-import { TableHorizontalScrollToolbar, TableSectionTarget } from '../components/common/TableHorizontalScrollToolbar';
 import { exportPartMasterExcel } from '../utils/excelExport';
 import { DEFAULT_STAGE_GROUPS, deriveLogicalStage, sortStagesInOrder } from '../utils/stageUtils';
 import {
@@ -115,22 +114,6 @@ export const PartMasterView: React.FC = () => {
   const isEn = language === 'EN' || language === 'DUAL';
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const tableElRef = useRef<HTMLTableElement>(null);
-  const sec1Ref = useRef<HTMLTableCellElement>(null);
-  const sec2Ref = useRef<HTMLTableCellElement>(null);
-  const sec3Ref = useRef<HTMLTableCellElement>(null);
-  const sec4Ref = useRef<HTMLTableCellElement>(null);
-  const sec5Ref = useRef<HTMLTableCellElement>(null);
-
-  const scrollSections = useMemo<TableSectionTarget[]>(
-    () => [
-      { id: 'sec1', label: isEn ? '1. Part Info' : '1. ชิ้นส่วน', thRef: sec1Ref },
-      { id: 'sec2', label: isEn ? '2. Shot Cycle' : '2. รอบ Shot', thRef: sec2Ref },
-      { id: 'sec3', label: isEn ? '3. Regrind Matrix' : '3. มาตรฐานเจียร', thRef: sec3Ref },
-      { id: 'sec4', label: isEn ? '4. Pricing' : '4. ราคา/ผู้ผลิต', thRef: sec4Ref },
-      { id: 'sec5', label: isEn ? '5. Actions' : '5. จัดการ', thRef: sec5Ref }
-    ],
-    [isEn]
-  );
 
   const [partMasters, setPartMasters] = useState<PartMaster[]>([]);
   const [lifeStandards, setLifeStandards] = useState<PartLifeStandard[]>([]);
@@ -164,6 +147,24 @@ export const PartMasterView: React.FC = () => {
       return next;
     });
   };
+
+  const expandAllGroups = () => {
+    const next = { shotCycle: false, regrindMatrix: false, pricing: false };
+    setCollapsedGroups(next);
+    try {
+      localStorage.setItem('fin_press_part_master_collapsed_groups_v1', JSON.stringify(next));
+    } catch {
+      // Safe storage fallback
+    }
+  };
+
+  const isAnyGroupCollapsed = collapsedGroups.shotCycle || collapsedGroups.regrindMatrix || collapsedGroups.pricing;
+  const totalVisibleCols =
+    5 +
+    (collapsedGroups.shotCycle ? 1 : 7) +
+    (collapsedGroups.regrindMatrix ? 1 : 6) +
+    (collapsedGroups.pricing ? 1 : 3) +
+    1;
   
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStage, setSelectedStage] = useState<string>('ALL');
@@ -232,8 +233,11 @@ export const PartMasterView: React.FC = () => {
   // Stage Grouping Manager Modal State
   const [isStageManagerOpen, setIsStageManagerOpen] = useState(false);
 
-  // Delete State
+  // Delete, Discard & Swap Row Modals
   const [deleteTargetPart, setDeleteTargetPart] = useState<UnifiedPartMasterRow | null>(null);
+  const [isDiscardConfirmOpen, setIsDiscardConfirmOpen] = useState(false);
+  const [swapTargetPart, setSwapTargetPart] = useState<UnifiedPartMasterRow | null>(null);
+  const [swapTargetPosInput, setSwapTargetPosInput] = useState('');
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Load from database / storageService
@@ -783,15 +787,19 @@ export const PartMasterView: React.FC = () => {
     setHasUnsavedChanges(false);
   };
 
-  const handleCancelEdit = () => {
-    if (hasUnsavedChanges) {
-      if (!window.confirm(isEn ? 'You have unsaved changes. Discard and exit edit mode?' : 'คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการยกเลิกใช่หรือไม่?')) {
-        return;
-      }
-    }
+  const confirmDiscardEdit = () => {
+    setIsDiscardConfirmOpen(false);
     setIsEditing(false);
     setEditValues({});
     setHasUnsavedChanges(false);
+  };
+
+  const handleCancelEdit = () => {
+    if (hasUnsavedChanges) {
+      setIsDiscardConfirmOpen(true);
+      return;
+    }
+    confirmDiscardEdit();
   };
 
   const handleCellEditChange = (partCode: string, field: string, val: any) => {
@@ -1194,44 +1202,57 @@ export const PartMasterView: React.FC = () => {
             </div>
 
             {/* Collapsible Group Quick Toggles */}
-            <div className="flex items-center gap-1 bg-[#151a23] border border-[#444] px-2 py-1 text-[11px] font-mono">
-              <span className="text-slate-400 mr-1">{isEn ? 'Groups:' : 'ซ่อนกลุ่ม:'}</span>
+            <div className="flex flex-wrap items-center gap-1 bg-[#151a23] border border-[#444] px-2 py-1 text-[11px] font-mono">
+              <span className="text-slate-400 mr-1 whitespace-nowrap">{isEn ? 'Columns:' : 'พับ/ขยายกลุ่ม:'}</span>
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse('shotCycle')}
-                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   collapsedGroups.shotCycle
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
                 title={isEn ? 'Toggle Shot Usage Cycle columns' : 'คลิกพับ/ขยายกลุ่ม Shot Cycle'}
               >
-                2. Shot {collapsedGroups.shotCycle ? '(Collapsed)' : ''}
+                {collapsedGroups.shotCycle ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                <span>2. Shot</span>
               </button>
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse('regrindMatrix')}
-                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   collapsedGroups.regrindMatrix
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
                 title={isEn ? 'Toggle Re-Grinding Matrix columns' : 'คลิกพับ/ขยายกลุ่ม Re-Grinding Matrix'}
               >
-                3. Regrind {collapsedGroups.regrindMatrix ? '(Collapsed)' : ''}
+                {collapsedGroups.regrindMatrix ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                <span>3. Regrind</span>
               </button>
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse('pricing')}
-                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                className={`px-2 py-0.5 rounded border transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                   collapsedGroups.pricing
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
                 title={isEn ? 'Toggle Pricing & Supplier columns' : 'คลิกพับ/ขยายกลุ่ม Pricing & Supplier'}
               >
-                4. Pricing {collapsedGroups.pricing ? '(Collapsed)' : ''}
+                {collapsedGroups.pricing ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                <span>4. Pricing</span>
               </button>
+              {isAnyGroupCollapsed && (
+                <button
+                  type="button"
+                  onClick={expandAllGroups}
+                  className="px-2 py-0.5 rounded border border-emerald-600/70 bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title={isEn ? 'Expand all column groups' : 'ขยายคอลัมน์ทั้งหมด'}
+                >
+                  {isEn ? 'Expand All' : 'ขยายทั้งหมด'}
+                </button>
+              )}
             </div>
 
             {(selectedStage !== 'ALL' || selectedLineFilter !== 'ALL' || searchTerm) && (
@@ -1346,15 +1367,6 @@ export const PartMasterView: React.FC = () => {
           </div>
         </div>
 
-        {/* Top Synchronized Horizontal Scrollbar + Arrow & Section Quick-Jump Bar */}
-        <TableHorizontalScrollToolbar
-          scrollContainerRef={tableScrollRef}
-          tableRef={tableElRef}
-          sections={scrollSections}
-          accentColor="cyan"
-          isEn={isEn}
-        />
-
         {/* Scrollable Container with Sticky Table Headers */}
         <div
           ref={tableScrollRef}
@@ -1362,43 +1374,84 @@ export const PartMasterView: React.FC = () => {
         >
           <table 
             ref={tableElRef}
-            className="text-left text-xs font-mono min-w-[2400px]" 
-            style={{ borderCollapse: 'separate', borderSpacing: 0, width: 'max-content' }}
+            className="text-left text-xs font-mono min-w-full" 
+            style={{ borderCollapse: 'separate', borderSpacing: 0 }}
           >
             {/* Multi-tier Locked Sticky Table Header */}
             <thead>
               {/* Header Tier 1 (Sticky Top 0) */}
               <tr className="text-white text-[11px] select-none">
                 <th 
-                  ref={sec1Ref}
                   colSpan={5} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-white font-bold text-left bg-[#444455] shadow-xs"
                 >
                   1. PART IDENTIFICATION & SPEC
                 </th>
                 <th 
-                  ref={sec2Ref}
-                  colSpan={7} 
+                  colSpan={collapsedGroups.shotCycle ? 1 : 7} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-[#00FF00] font-bold text-center bg-[#3a3a4a] shadow-xs"
                 >
-                  2. STANDARDIZATION OF SHOT USAGE CYCLE (MILLION SHOTS)
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span className="truncate">
+                      {collapsedGroups.shotCycle
+                        ? '2. SHOT'
+                        : '2. STANDARDIZATION OF SHOT USAGE CYCLE (MILLION SHOTS)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('shotCycle')}
+                      className="px-1.5 py-0.5 rounded bg-[#242834] hover:bg-[#323848] border border-[#666666] text-[10px] text-slate-200 cursor-pointer shrink-0 inline-flex items-center gap-0.5"
+                      title={collapsedGroups.shotCycle ? (isEn ? 'Expand Shot columns' : 'ขยายคอลัมน์ Shot') : (isEn ? 'Collapse Shot columns' : 'พับคอลัมน์ Shot')}
+                    >
+                      {collapsedGroups.shotCycle ? <ChevronRight className="w-3 h-3 text-amber-300" /> : <ChevronDown className="w-3 h-3 text-[#00FF00]" />}
+                    </button>
+                  </div>
                 </th>
                 <th 
-                  ref={sec3Ref}
-                  colSpan={6} 
+                  colSpan={collapsedGroups.regrindMatrix ? 1 : 6} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-purple-300 font-bold text-center bg-[#444455] shadow-xs"
                 >
-                  3. STANDARD RE-GRINDING MATRIX (SPEC & AUTO-CALCULATED)
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span className="truncate">
+                      {collapsedGroups.regrindMatrix
+                        ? '3. REGRIND'
+                        : '3. STANDARD RE-GRINDING MATRIX (SPEC & AUTO-CALCULATED)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('regrindMatrix')}
+                      className="px-1.5 py-0.5 rounded bg-[#242834] hover:bg-[#323848] border border-[#666666] text-[10px] text-slate-200 cursor-pointer shrink-0 inline-flex items-center gap-0.5"
+                      title={collapsedGroups.regrindMatrix ? (isEn ? 'Expand Regrind columns' : 'ขยายคอลัมน์ Regrind') : (isEn ? 'Collapse Regrind columns' : 'พับคอลัมน์ Regrind')}
+                    >
+                      {collapsedGroups.regrindMatrix ? <ChevronRight className="w-3 h-3 text-amber-300" /> : <ChevronDown className="w-3 h-3 text-purple-300" />}
+                    </button>
+                  </div>
                 </th>
                 <th 
-                  ref={sec4Ref}
-                  colSpan={3} 
+                  colSpan={collapsedGroups.pricing ? 1 : 3} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-cyan-300 font-bold text-center bg-[#444455] shadow-xs"
                 >
-                  4. PRICING & SUPPLIER <span className="text-slate-300 font-normal ml-1 tabular-nums">(1 USD = ฿{exchangeRate.toFixed(2)})</span>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span className="truncate">
+                      {collapsedGroups.pricing ? (
+                        '4. PRICE'
+                      ) : (
+                        <>
+                          4. PRICING & SUPPLIER <span className="text-slate-300 font-normal ml-1 tabular-nums">(1 USD = ฿{exchangeRate.toFixed(2)})</span>
+                        </>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('pricing')}
+                      className="px-1.5 py-0.5 rounded bg-[#242834] hover:bg-[#323848] border border-[#666666] text-[10px] text-slate-200 cursor-pointer shrink-0 inline-flex items-center gap-0.5"
+                      title={collapsedGroups.pricing ? (isEn ? 'Expand Pricing columns' : 'ขยายคอลัมน์ราคา') : (isEn ? 'Collapse Pricing columns' : 'พับคอลัมน์ราคา')}
+                    >
+                      {collapsedGroups.pricing ? <ChevronRight className="w-3 h-3 text-amber-300" /> : <ChevronDown className="w-3 h-3 text-cyan-300" />}
+                    </button>
+                  </div>
                 </th>
                 <th 
-                  ref={sec5Ref}
                   colSpan={1} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-[#666666] text-[#FFCC00] font-bold text-center bg-[#3a3a4a] shadow-xs w-20"
                 >
@@ -1424,49 +1477,91 @@ export const PartMasterView: React.FC = () => {
                 </th>
 
                 {/* 2. Shot Usage Standards */}
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E1</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Ø7 Slit</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E2</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E3-1</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Slit 3P</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E3-2</div>
-                  <div className="text-[9px] text-slate-300 font-normal">WL+ 4P</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[62px]">
-                  <div className="font-bold text-white text-[11px]">E3-3</div>
-                  <div className="text-[9px] text-slate-300 font-normal">New Cor 4P</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E4</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
-                </th>
-                <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
-                  <div className="font-bold text-white text-[11px]">E5</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
-                </th>
+                {collapsedGroups.shotCycle ? (
+                  <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#3a3a4a] text-amber-300 w-24 min-w-[84px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('shotCycle')}
+                      className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      + 7 Cols
+                    </button>
+                  </th>
+                ) : (
+                  <>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E1</div>
+                      <div className="text-[9px] text-slate-300 font-normal">Ø7 Slit</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E2</div>
+                      <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E3-1</div>
+                      <div className="text-[9px] text-slate-300 font-normal">Slit 3P</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E3-2</div>
+                      <div className="text-[9px] text-slate-300 font-normal">WL+ 4P</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[62px]">
+                      <div className="font-bold text-white text-[11px]">E3-3</div>
+                      <div className="text-[9px] text-slate-300 font-normal">New Cor 4P</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E4</div>
+                      <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-0.5 px-1 text-center border-b border-r border-[#666666] bg-[#4a4a5a] text-[#00FF00] min-w-[56px]">
+                      <div className="font-bold text-white text-[11px]">E5</div>
+                      <div className="text-[9px] text-slate-300 font-normal">Ø5 Slit</div>
+                    </th>
+                  </>
+                )}
 
                 {/* 3. Regrinding Standards & Specs */}
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-emerald-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">New Spec (mm)</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-amber-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">Scrap Limit</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">1 time (mm)</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Total (mm)</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Max Cycles</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-purple-200 border-b border-r border-[#666666] bg-[#555566] min-w-[120px]">Note / Standard</th>
+                {collapsedGroups.regrindMatrix ? (
+                  <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#444455] text-amber-300 w-24 min-w-[88px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('regrindMatrix')}
+                      className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      + 6 Cols
+                    </button>
+                  </th>
+                ) : (
+                  <>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-emerald-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">New Spec (mm)</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-amber-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">Scrap Limit</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">1 time (mm)</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Total (mm)</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Max Cycles</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-purple-200 border-b border-r border-[#666666] bg-[#555566] min-w-[120px]">Note / Standard</th>
+                  </>
+                )}
 
-                {/* Added Columns */}
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (THB)</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (USD)</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-slate-200 border-b border-r border-[#666666] bg-[#555566] min-w-[100px]">Supplier</th>
+                {/* 4. Pricing & Supplier */}
+                {collapsedGroups.pricing ? (
+                  <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#444455] text-amber-300 w-24 min-w-[84px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse('pricing')}
+                      className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      + 3 Cols
+                    </button>
+                  </th>
+                ) : (
+                  <>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (THB)</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (USD)</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-slate-200 border-b border-r border-[#666666] bg-[#555566] min-w-[100px]">Supplier</th>
+                  </>
+                )}
 
-                {/* 4. Actions */}
+                {/* 5. Actions */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center text-[#FFCC00] border-b border-[#666666] bg-[#4a4a5a] w-24">
                   Actions
                 </th>
@@ -1534,200 +1629,237 @@ export const PartMasterView: React.FC = () => {
                   <td className="py-1 px-1 border-r border-[#444444] text-center">
                     <span className="text-[10px] text-slate-400">All Lines</span>
                   </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e1_pcm}
-                      onChange={e => setNewRowData({ ...newRowData, e1_pcm: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e2_gold}
-                      onChange={e => setNewRowData({ ...newRowData, e2_gold: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e3_1_pcm}
-                      onChange={e => setNewRowData({ ...newRowData, e3_1_pcm: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e3_2_gold}
-                      onChange={e => setNewRowData({ ...newRowData, e3_2_gold: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e3_3_gold}
-                      onChange={e => setNewRowData({ ...newRowData, e3_3_gold: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e4_bare}
-                      onChange={e => setNewRowData({ ...newRowData, e4_bare: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={newRowData.e5_bare}
-                      onChange={e => setNewRowData({ ...newRowData, e5_bare: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
+                  {collapsedGroups.shotCycle ? (
+                    <td
+                      onClick={() => toggleGroupCollapse('shotCycle')}
+                      className="py-1 px-2 text-center border-r border-[#444444] text-amber-300/90 text-[10px] cursor-pointer hover:bg-[#222834]"
+                      title={isEn ? 'Click to expand Shot columns' : 'คลิกเพื่อขยายคอลัมน์ Shot'}
+                    >
+                      +7
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e1_pcm}
+                          onChange={e => setNewRowData({ ...newRowData, e1_pcm: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e2_gold}
+                          onChange={e => setNewRowData({ ...newRowData, e2_gold: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e3_1_pcm}
+                          onChange={e => setNewRowData({ ...newRowData, e3_1_pcm: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e3_2_gold}
+                          onChange={e => setNewRowData({ ...newRowData, e3_2_gold: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e3_3_gold}
+                          onChange={e => setNewRowData({ ...newRowData, e3_3_gold: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e4_bare}
+                          onChange={e => setNewRowData({ ...newRowData, e4_bare: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={newRowData.e5_bare}
+                          onChange={e => setNewRowData({ ...newRowData, e5_bare: parseFloat(e.target.value) || 0 })}
+                          className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                    </>
+                  )}
 
                   {/* Section 3 Inputs with Auto-Calculation */}
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={newRowData.newSpecMm}
-                      onChange={e => {
-                        const val = parseFloat(e.target.value) || 0;
-                        const calc = calculateRegrindMatrix(val, newRowData.scrapLimitMm, newRowData.perGrindMm);
-                        setNewRowData({ 
-                          ...newRowData, 
-                          newSpecMm: val, 
-                          totalGrindMm: calc.totalGrindMm, 
-                          regrindCycles: calc.regrindCycles 
-                        });
-                      }}
-                      className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={newRowData.scrapLimitMm}
-                      onChange={e => {
-                        const val = parseFloat(e.target.value) || 0;
-                        const calc = calculateRegrindMatrix(newRowData.newSpecMm, val, newRowData.perGrindMm);
-                        setNewRowData({ 
-                          ...newRowData, 
-                          scrapLimitMm: val, 
-                          totalGrindMm: calc.totalGrindMm, 
-                          regrindCycles: calc.regrindCycles 
-                        });
-                      }}
-                      className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <select
-                      value={newRowData.perGrindMm}
-                      onChange={e => {
-                        const pg = e.target.value;
-                        const calc = calculateRegrindMatrix(newRowData.newSpecMm, newRowData.scrapLimitMm, pg);
-                        setNewRowData({ 
-                          ...newRowData, 
-                          perGrindMm: pg, 
-                          totalGrindMm: calc.totalGrindMm, 
-                          regrindCycles: calc.regrindCycles 
-                        });
-                      }}
-                      className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-[10px] font-mono focus:outline-none"
+                  {collapsedGroups.regrindMatrix ? (
+                    <td
+                      onClick={() => toggleGroupCollapse('regrindMatrix')}
+                      className="py-1 px-2 text-center border-r border-[#444444] text-amber-300/90 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                      title={isEn ? 'Click to expand Regrind columns' : 'คลิกเพื่อขยายคอลัมน์ Regrind'}
                     >
-                      <option value="0.05 mm">0.05 mm</option>
-                      <option value="0.10 mm">0.10 mm</option>
-                      <option value="0.15 mm">0.15 mm</option>
-                      <option value="0.20 mm">0.20 mm</option>
-                      <option value="0.25 mm">0.25 mm</option>
-                      <option value="0.30 mm">0.30 mm</option>
-                      <option value="Dispose">Dispose</option>
-                    </select>
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="text"
-                      value={newRowData.totalGrindMm}
-                      onChange={e => setNewRowData({ ...newRowData, totalGrindMm: e.target.value })}
-                      className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="text"
-                      value={newRowData.regrindCycles}
-                      onChange={e => setNewRowData({ ...newRowData, regrindCycles: e.target.value })}
-                      className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="text"
-                      placeholder="Note / Standard"
-                      value={newRowData.note}
-                      onChange={e => setNewRowData({ ...newRowData, note: e.target.value })}
-                      className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="THB"
-                      value={newRowData.purchasePriceThb || ''}
-                      onChange={e => {
-                        const thb = parseFloat(e.target.value) || 0;
-                        setNewRowData({ 
-                          ...newRowData, 
-                          purchasePriceThb: thb,
-                          purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
-                        });
-                      }}
-                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                    />
-                  </td>
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="number"
-                      step="any"
-                      placeholder="USD"
-                      value={newRowData.purchasePriceUsd || ''}
-                      onChange={e => {
-                        const usd = parseFloat(e.target.value) || 0;
-                        setNewRowData({
-                          ...newRowData,
-                          purchasePriceUsd: usd,
-                          purchasePriceThb: convertUsdToThb(usd, exchangeRate)
-                        });
-                      }}
-                      className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                    />
-                  </td>
+                      {newRowData.newSpecMm.toFixed(1)}→{newRowData.scrapLimitMm.toFixed(1)}
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={newRowData.newSpecMm}
+                          onChange={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            const calc = calculateRegrindMatrix(val, newRowData.scrapLimitMm, newRowData.perGrindMm);
+                            setNewRowData({ 
+                              ...newRowData, 
+                              newSpecMm: val, 
+                              totalGrindMm: calc.totalGrindMm, 
+                              regrindCycles: calc.regrindCycles 
+                            });
+                          }}
+                          className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={newRowData.scrapLimitMm}
+                          onChange={e => {
+                            const val = parseFloat(e.target.value) || 0;
+                            const calc = calculateRegrindMatrix(newRowData.newSpecMm, val, newRowData.perGrindMm);
+                            setNewRowData({ 
+                              ...newRowData, 
+                              scrapLimitMm: val, 
+                              totalGrindMm: calc.totalGrindMm, 
+                              regrindCycles: calc.regrindCycles 
+                            });
+                          }}
+                          className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <select
+                          value={newRowData.perGrindMm}
+                          onChange={e => {
+                            const pg = e.target.value;
+                            const calc = calculateRegrindMatrix(newRowData.newSpecMm, newRowData.scrapLimitMm, pg);
+                            setNewRowData({ 
+                              ...newRowData, 
+                              perGrindMm: pg, 
+                              totalGrindMm: calc.totalGrindMm, 
+                              regrindCycles: calc.regrindCycles 
+                            });
+                          }}
+                          className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-[10px] font-mono focus:outline-none"
+                        >
+                          <option value="0.05 mm">0.05 mm</option>
+                          <option value="0.10 mm">0.10 mm</option>
+                          <option value="0.15 mm">0.15 mm</option>
+                          <option value="0.20 mm">0.20 mm</option>
+                          <option value="0.25 mm">0.25 mm</option>
+                          <option value="0.30 mm">0.30 mm</option>
+                          <option value="Dispose">Dispose</option>
+                        </select>
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="text"
+                          value={newRowData.totalGrindMm}
+                          onChange={e => setNewRowData({ ...newRowData, totalGrindMm: e.target.value })}
+                          className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="text"
+                          value={newRowData.regrindCycles}
+                          onChange={e => setNewRowData({ ...newRowData, regrindCycles: e.target.value })}
+                          className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="text"
+                          placeholder="Note / Standard"
+                          value={newRowData.note}
+                          onChange={e => setNewRowData({ ...newRowData, note: e.target.value })}
+                          className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                        />
+                      </td>
+                    </>
+                  )}
 
-                  <td className="py-1 px-1 border-r border-[#444444]">
-                    <input
-                      type="text"
-                      placeholder="Supplier"
-                      value={newRowData.supplier || ''}
-                      onChange={e => setNewRowData({ ...newRowData, supplier: e.target.value })}
-                      className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                    />
-                  </td>
+                  {collapsedGroups.pricing ? (
+                    <td
+                      onClick={() => toggleGroupCollapse('pricing')}
+                      className="py-1 px-2 text-center border-r border-[#444444] text-cyan-300/90 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                      title={isEn ? 'Click to expand Pricing columns' : 'คลิกเพื่อขยายคอลัมน์ราคา'}
+                    >
+                      {newRowData.purchasePriceThb ? `฿${newRowData.purchasePriceThb.toLocaleString()}` : '+3'}
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="THB"
+                          value={newRowData.purchasePriceThb || ''}
+                          onChange={e => {
+                            const thb = parseFloat(e.target.value) || 0;
+                            setNewRowData({ 
+                              ...newRowData, 
+                              purchasePriceThb: thb,
+                              purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
+                            });
+                          }}
+                          className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                        />
+                      </td>
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="USD"
+                          value={newRowData.purchasePriceUsd || ''}
+                          onChange={e => {
+                            const usd = parseFloat(e.target.value) || 0;
+                            setNewRowData({
+                              ...newRowData,
+                              purchasePriceUsd: usd,
+                              purchasePriceThb: convertUsdToThb(usd, exchangeRate)
+                            });
+                          }}
+                          className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                        />
+                      </td>
+
+                      <td className="py-1 px-1 border-r border-[#444444]">
+                        <input
+                          type="text"
+                          placeholder="Supplier"
+                          value={newRowData.supplier || ''}
+                          onChange={e => setNewRowData({ ...newRowData, supplier: e.target.value })}
+                          className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                        />
+                      </td>
+                    </>
+                  )}
                   <td className="py-1 px-1 text-center bg-[#182818]">
                     <div className="flex items-center justify-center gap-1">
                       <button
@@ -1754,7 +1886,7 @@ export const PartMasterView: React.FC = () => {
 
               {filteredItems.length === 0 && !isAddingInline ? (
                 <tr>
-                  <td colSpan={17} className="py-8 text-center text-slate-500 bg-[#161616] border-b border-[#666666]">
+                  <td colSpan={totalVisibleCols} className="py-8 text-center text-slate-500 bg-[#161616] border-b border-[#666666]">
                     {isEn ? 'No parts found matching the search or filter criteria.' : 'ไม่พบข้อมูลชิ้นส่วนที่ตรงกับคำค้นหาหรือตัวกรอง'}
                   </td>
                 </tr>
@@ -1830,167 +1962,203 @@ export const PartMasterView: React.FC = () => {
                             )}
                           </div>
                         </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e1_pcm}
-                            onChange={e => handleCellEditChange(item.partCode, 'e1_pcm', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e2_gold}
-                            onChange={e => handleCellEditChange(item.partCode, 'e2_gold', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e3_1_pcm}
-                            onChange={e => handleCellEditChange(item.partCode, 'e3_1_pcm', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e3_2_gold}
-                            onChange={e => handleCellEditChange(item.partCode, 'e3_2_gold', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e3_3_gold}
-                            onChange={e => handleCellEditChange(item.partCode, 'e3_3_gold', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e4_bare}
-                            onChange={e => handleCellEditChange(item.partCode, 'e4_bare', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={rowEdit.e5_bare}
-                            onChange={e => handleCellEditChange(item.partCode, 'e5_bare', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
+                        {collapsedGroups.shotCycle ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('shotCycle')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-amber-300 text-[10px] cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Shot columns' : 'คลิกเพื่อขยายคอลัมน์ Shot'}
+                          >
+                            +7
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e1_pcm}
+                                onChange={e => handleCellEditChange(item.partCode, 'e1_pcm', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e2_gold}
+                                onChange={e => handleCellEditChange(item.partCode, 'e2_gold', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e3_1_pcm}
+                                onChange={e => handleCellEditChange(item.partCode, 'e3_1_pcm', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e3_2_gold}
+                                onChange={e => handleCellEditChange(item.partCode, 'e3_2_gold', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e3_3_gold}
+                                onChange={e => handleCellEditChange(item.partCode, 'e3_3_gold', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e4_bare}
+                                onChange={e => handleCellEditChange(item.partCode, 'e4_bare', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={rowEdit.e5_bare}
+                                onChange={e => handleCellEditChange(item.partCode, 'e5_bare', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
 
                         {/* Batch Edit Matrix Section */}
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={rowEdit.newSpecMm}
-                            onChange={e => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const calc = calculateRegrindMatrix(val, rowEdit.scrapLimitMm || 0, rowEdit.perGrindMm || '');
-                              handleCellEditChange(item.partCode, 'newSpecMm', val);
-                              handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
-                              handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
-                            }}
-                            className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={rowEdit.scrapLimitMm}
-                            onChange={e => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const calc = calculateRegrindMatrix(rowEdit.newSpecMm || 0, val, rowEdit.perGrindMm || '');
-                              handleCellEditChange(item.partCode, 'scrapLimitMm', val);
-                              handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
-                              handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
-                            }}
-                            className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={rowEdit.perGrindMm}
-                            onChange={e => {
-                              const pg = e.target.value;
-                              const calc = calculateRegrindMatrix(rowEdit.newSpecMm || 0, rowEdit.scrapLimitMm || 0, pg);
-                              handleCellEditChange(item.partCode, 'perGrindMm', pg);
-                              handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
-                              handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
-                            }}
-                            className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={rowEdit.totalGrindMm}
-                            onChange={e => handleCellEditChange(item.partCode, 'totalGrindMm', e.target.value)}
-                            className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={rowEdit.regrindCycles}
-                            onChange={e => handleCellEditChange(item.partCode, 'regrindCycles', e.target.value)}
-                            className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={rowEdit.note}
-                            onChange={e => handleCellEditChange(item.partCode, 'note', e.target.value)}
-                            className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="THB"
-                            value={rowEdit.purchasePriceThb || ''}
-                            onChange={e => handleCellEditChange(item.partCode, 'purchasePriceThb', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="USD"
-                            value={rowEdit.purchasePriceUsd || ''}
-                            onChange={e => handleCellEditChange(item.partCode, 'purchasePriceUsd', parseFloat(e.target.value) || 0)}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={rowEdit.supplier || ''}
-                            onChange={e => handleCellEditChange(item.partCode, 'supplier', e.target.value)}
-                            className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                          />
-                        </td>
+                        {collapsedGroups.regrindMatrix ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('regrindMatrix')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-purple-300 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Regrind columns' : 'คลิกเพื่อขยายคอลัมน์ Regrind'}
+                          >
+                            {Number(rowEdit.newSpecMm || 0).toFixed(1)}→{Number(rowEdit.scrapLimitMm || 0).toFixed(1)}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={rowEdit.newSpecMm}
+                                onChange={e => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  const calc = calculateRegrindMatrix(val, rowEdit.scrapLimitMm || 0, rowEdit.perGrindMm || '');
+                                  handleCellEditChange(item.partCode, 'newSpecMm', val);
+                                  handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
+                                  handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
+                                }}
+                                className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={rowEdit.scrapLimitMm}
+                                onChange={e => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  const calc = calculateRegrindMatrix(rowEdit.newSpecMm || 0, val, rowEdit.perGrindMm || '');
+                                  handleCellEditChange(item.partCode, 'scrapLimitMm', val);
+                                  handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
+                                  handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
+                                }}
+                                className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={rowEdit.perGrindMm}
+                                onChange={e => {
+                                  const pg = e.target.value;
+                                  const calc = calculateRegrindMatrix(rowEdit.newSpecMm || 0, rowEdit.scrapLimitMm || 0, pg);
+                                  handleCellEditChange(item.partCode, 'perGrindMm', pg);
+                                  handleCellEditChange(item.partCode, 'totalGrindMm', calc.totalGrindMm);
+                                  handleCellEditChange(item.partCode, 'regrindCycles', calc.regrindCycles);
+                                }}
+                                className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={rowEdit.totalGrindMm}
+                                onChange={e => handleCellEditChange(item.partCode, 'totalGrindMm', e.target.value)}
+                                className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={rowEdit.regrindCycles}
+                                onChange={e => handleCellEditChange(item.partCode, 'regrindCycles', e.target.value)}
+                                className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={rowEdit.note}
+                                onChange={e => handleCellEditChange(item.partCode, 'note', e.target.value)}
+                                className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
+                        {collapsedGroups.pricing ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('pricing')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-cyan-300 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Pricing columns' : 'คลิกเพื่อขยายคอลัมน์ราคา'}
+                          >
+                            {rowEdit.purchasePriceThb ? `฿${Number(rowEdit.purchasePriceThb).toLocaleString()}` : '+3'}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="any"
+                                placeholder="THB"
+                                value={rowEdit.purchasePriceThb || ''}
+                                onChange={e => handleCellEditChange(item.partCode, 'purchasePriceThb', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="any"
+                                placeholder="USD"
+                                value={rowEdit.purchasePriceUsd || ''}
+                                onChange={e => handleCellEditChange(item.partCode, 'purchasePriceUsd', parseFloat(e.target.value) || 0)}
+                                className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={rowEdit.supplier || ''}
+                                onChange={e => handleCellEditChange(item.partCode, 'supplier', e.target.value)}
+                                className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
                         <td className="py-1 px-1 text-center bg-[#182818]">
                           <div className="flex items-center justify-center gap-1 text-[11px] text-[#00FF00] font-mono font-bold">
                             EDITING
@@ -2066,190 +2234,226 @@ export const PartMasterView: React.FC = () => {
                             )}
                           </div>
                         </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e1_pcm}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e1_pcm: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e2_gold}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e2_gold: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e3_1_pcm}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_1_pcm: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e3_2_gold}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_2_gold: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e3_3_gold}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_3_gold: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e4_bare}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e4_bare: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.5"
-                            value={inlineEditRowData.e5_bare}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, e5_bare: parseFloat(e.target.value) || 0 })}
-                            className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
+                        {collapsedGroups.shotCycle ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('shotCycle')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-amber-300 text-[10px] cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Shot columns' : 'คลิกเพื่อขยายคอลัมน์ Shot'}
+                          >
+                            +7
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e1_pcm}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e1_pcm: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e2_gold}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e2_gold: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e3_1_pcm}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_1_pcm: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e3_2_gold}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_2_gold: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e3_3_gold}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e3_3_gold: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e4_bare}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e4_bare: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={inlineEditRowData.e5_bare}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, e5_bare: parseFloat(e.target.value) || 0 })}
+                                className="w-full bg-[#111111] text-center text-[#00FF00] border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
 
                         {/* Inline Row Direct Edit Matrix Inputs */}
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={inlineEditRowData.newSpecMm}
-                            onChange={e => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const calc = calculateRegrindMatrix(val, inlineEditRowData.scrapLimitMm || 0, inlineEditRowData.perGrindMm || '');
-                              setInlineEditRowData({
-                                ...inlineEditRowData,
-                                newSpecMm: val,
-                                totalGrindMm: calc.totalGrindMm,
-                                regrindCycles: calc.regrindCycles
-                              });
-                            }}
-                            className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={inlineEditRowData.scrapLimitMm}
-                            onChange={e => {
-                              const val = parseFloat(e.target.value) || 0;
-                              const calc = calculateRegrindMatrix(inlineEditRowData.newSpecMm || 0, val, inlineEditRowData.perGrindMm || '');
-                              setInlineEditRowData({
-                                ...inlineEditRowData,
-                                scrapLimitMm: val,
-                                totalGrindMm: calc.totalGrindMm,
-                                regrindCycles: calc.regrindCycles
-                              });
-                            }}
-                            className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={inlineEditRowData.perGrindMm}
-                            onChange={e => {
-                              const pg = e.target.value;
-                              const calc = calculateRegrindMatrix(inlineEditRowData.newSpecMm || 0, inlineEditRowData.scrapLimitMm || 0, pg);
-                              setInlineEditRowData({
-                                ...inlineEditRowData,
-                                perGrindMm: pg,
-                                totalGrindMm: calc.totalGrindMm,
-                                regrindCycles: calc.regrindCycles
-                              });
-                            }}
-                            className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={inlineEditRowData.totalGrindMm}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, totalGrindMm: e.target.value })}
-                            className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={inlineEditRowData.regrindCycles}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, regrindCycles: e.target.value })}
-                            className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={inlineEditRowData.note}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, note: e.target.value })}
-                            className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="THB"
-                            value={inlineEditRowData.purchasePriceThb || ''}
-                            onChange={e => {
-                              const thb = parseFloat(e.target.value) || 0;
-                              setInlineEditRowData({ 
-                                ...inlineEditRowData, 
-                                purchasePriceThb: thb,
-                                purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
-                              });
-                            }}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="USD"
-                            value={inlineEditRowData.purchasePriceUsd || ''}
-                            onChange={e => {
-                              const usd = parseFloat(e.target.value) || 0;
-                              setInlineEditRowData({
-                                ...inlineEditRowData,
-                                purchasePriceUsd: usd,
-                                purchasePriceThb: convertUsdToThb(usd, exchangeRate)
-                              });
-                            }}
-                            className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="py-1 px-1 border-r border-[#444444]">
-                          <input
-                            type="text"
-                            value={inlineEditRowData.supplier || ''}
-                            onChange={e => setInlineEditRowData({ ...inlineEditRowData, supplier: e.target.value })}
-                            className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
-                          />
-                        </td>
+                        {collapsedGroups.regrindMatrix ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('regrindMatrix')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-purple-300 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Regrind columns' : 'คลิกเพื่อขยายคอลัมน์ Regrind'}
+                          >
+                            {Number(inlineEditRowData.newSpecMm || 0).toFixed(1)}→{Number(inlineEditRowData.scrapLimitMm || 0).toFixed(1)}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={inlineEditRowData.newSpecMm}
+                                onChange={e => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  const calc = calculateRegrindMatrix(val, inlineEditRowData.scrapLimitMm || 0, inlineEditRowData.perGrindMm || '');
+                                  setInlineEditRowData({
+                                    ...inlineEditRowData,
+                                    newSpecMm: val,
+                                    totalGrindMm: calc.totalGrindMm,
+                                    regrindCycles: calc.regrindCycles
+                                  });
+                                }}
+                                className="w-full bg-[#111111] text-center text-emerald-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={inlineEditRowData.scrapLimitMm}
+                                onChange={e => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  const calc = calculateRegrindMatrix(inlineEditRowData.newSpecMm || 0, val, inlineEditRowData.perGrindMm || '');
+                                  setInlineEditRowData({
+                                    ...inlineEditRowData,
+                                    scrapLimitMm: val,
+                                    totalGrindMm: calc.totalGrindMm,
+                                    regrindCycles: calc.regrindCycles
+                                  });
+                                }}
+                                className="w-full bg-[#111111] text-center text-amber-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={inlineEditRowData.perGrindMm}
+                                onChange={e => {
+                                  const pg = e.target.value;
+                                  const calc = calculateRegrindMatrix(inlineEditRowData.newSpecMm || 0, inlineEditRowData.scrapLimitMm || 0, pg);
+                                  setInlineEditRowData({
+                                    ...inlineEditRowData,
+                                    perGrindMm: pg,
+                                    totalGrindMm: calc.totalGrindMm,
+                                    regrindCycles: calc.regrindCycles
+                                  });
+                                }}
+                                className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={inlineEditRowData.totalGrindMm}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, totalGrindMm: e.target.value })}
+                                className="w-full bg-[#111111] text-center text-purple-300 border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={inlineEditRowData.regrindCycles}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, regrindCycles: e.target.value })}
+                                className="w-full bg-[#111111] text-center text-purple-300 font-bold border border-[#666666] py-0.5 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={inlineEditRowData.note}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, note: e.target.value })}
+                                className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
+                        {collapsedGroups.pricing ? (
+                          <td
+                            onClick={() => toggleGroupCollapse('pricing')}
+                            className="py-1 px-2 text-center border-r border-[#444444] text-cyan-300 text-[10px] tabular-nums cursor-pointer hover:bg-[#222834]"
+                            title={isEn ? 'Click to expand Pricing columns' : 'คลิกเพื่อขยายคอลัมน์ราคา'}
+                          >
+                            {inlineEditRowData.purchasePriceThb ? `฿${Number(inlineEditRowData.purchasePriceThb).toLocaleString()}` : '+3'}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="any"
+                                placeholder="THB"
+                                value={inlineEditRowData.purchasePriceThb || ''}
+                                onChange={e => {
+                                  const thb = parseFloat(e.target.value) || 0;
+                                  setInlineEditRowData({ 
+                                    ...inlineEditRowData, 
+                                    purchasePriceThb: thb,
+                                    purchasePriceUsd: convertThbToUsd(thb, exchangeRate)
+                                  });
+                                }}
+                                className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="number"
+                                step="any"
+                                placeholder="USD"
+                                value={inlineEditRowData.purchasePriceUsd || ''}
+                                onChange={e => {
+                                  const usd = parseFloat(e.target.value) || 0;
+                                  setInlineEditRowData({
+                                    ...inlineEditRowData,
+                                    purchasePriceUsd: usd,
+                                    purchasePriceThb: convertUsdToThb(usd, exchangeRate)
+                                  });
+                                }}
+                                className="w-full bg-[#111111] text-center text-cyan-300 border border-[#666666] py-0.5 text-xs font-mono tabular-nums"
+                              />
+                            </td>
+                            <td className="py-1 px-1 border-r border-[#444444]">
+                              <input
+                                type="text"
+                                value={inlineEditRowData.supplier || ''}
+                                onChange={e => setInlineEditRowData({ ...inlineEditRowData, supplier: e.target.value })}
+                                className="w-full bg-[#111111] text-slate-300 border border-[#666666] px-1 py-0.5 text-[11px] font-mono"
+                              />
+                            </td>
+                          </>
+                        )}
                         <td className="py-1 px-1 text-center bg-[#282414]">
                           <div className="flex items-center justify-center gap-1">
                             <button
@@ -2440,91 +2644,127 @@ export const PartMasterView: React.FC = () => {
                       </td>
 
                       {/* 2. Shot Usage Cycle Standards */}
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e1_pcm !== undefined ? `${item.shotLifeCycle.e1_pcm}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e2_gold !== undefined ? `${item.shotLifeCycle.e2_gold}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e3_1_pcm !== undefined ? `${item.shotLifeCycle.e3_1_pcm}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e3_2_gold !== undefined ? `${item.shotLifeCycle.e3_2_gold}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e3_3_gold !== undefined ? `${item.shotLifeCycle.e3_3_gold}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e4_bare !== undefined ? `${item.shotLifeCycle.e4_bare}M` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444]">
-                        {item.shotLifeCycle.e5_bare !== undefined ? `${item.shotLifeCycle.e5_bare}M` : '-'}
-                      </td>
+                      {collapsedGroups.shotCycle ? (
+                        <td
+                          onClick={() => toggleGroupCollapse('shotCycle')}
+                          className="py-1 px-2 text-center text-amber-300/90 border-r border-[#444444] text-[10px] tabular-nums cursor-pointer hover:bg-[#252b36]"
+                          title={isEn ? 'Click to expand Shot Cycle columns' : 'คลิกเพื่อขยายคอลัมน์รอบ Shot'}
+                        >
+                          {item.applicableLines?.length || 0}L +
+                        </td>
+                      ) : (
+                        <>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e1_pcm !== undefined ? `${item.shotLifeCycle.e1_pcm}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e2_gold !== undefined ? `${item.shotLifeCycle.e2_gold}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e3_1_pcm !== undefined ? `${item.shotLifeCycle.e3_1_pcm}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e3_2_gold !== undefined ? `${item.shotLifeCycle.e3_2_gold}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e3_3_gold !== undefined ? `${item.shotLifeCycle.e3_3_gold}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e4_bare !== undefined ? `${item.shotLifeCycle.e4_bare}M` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-[#00FF00] border-r border-[#444444] tabular-nums">
+                            {item.shotLifeCycle.e5_bare !== undefined ? `${item.shotLifeCycle.e5_bare}M` : '-'}
+                          </td>
+                        </>
+                      )}
 
                       {/* 3. Regrind Standards Matrix (Specs & Calculated Cycles) */}
-                      <td className="py-1 px-2 text-center text-emerald-300 font-bold border-r border-[#444444]">
-                        {item.newSpecMm ? `${item.newSpecMm.toFixed(2)} mm` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-amber-300 font-bold border-r border-[#444444]">
-                        {item.scrapLimitMm ? `${item.scrapLimitMm.toFixed(2)} mm` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center border-r border-[#444444]">
-                        {isDisposable ? (
-                          <span className="text-[10px] text-[#C40045] bg-[#22000c] px-1 py-0.2 border border-[#C40045]">
-                            Disposable
-                          </span>
-                        ) : (
-                          <span className="text-purple-300">{item.regrindStandard?.perGrindMm || '-'}</span>
-                        )}
-                      </td>
-                      <td className="py-1 px-2 text-center text-purple-300 border-r border-[#444444]">
-                        {(() => {
-                          const totalStr = item.regrindStandard?.totalGrindMm;
-                          if (totalStr === '-' || !totalStr) return '-';
-                          const totalNum = parseFloat(String(totalStr));
-                          const diff = (item.newSpecMm && item.scrapLimitMm) ? Number((item.newSpecMm - item.scrapLimitMm).toFixed(2)) : null;
-                          const mismatch = !isDisposable && diff !== null && Number.isFinite(totalNum) && Math.abs(diff - totalNum) > 0.02;
-                          return (
-                            <span
-                              className={mismatch ? 'inline-flex items-center gap-1 text-amber-300 font-bold' : ''}
-                              title={
-                                mismatch
-                                  ? (isEn
-                                      ? `Warning: L₀ - L_min = ${diff?.toFixed(2)} mm ≠ Total ${totalNum.toFixed(2)} mm`
-                                      : `คำเตือน: L₀ - L_min = ${diff?.toFixed(2)} mm ≠ Total ${totalNum.toFixed(2)} mm`)
-                                  : undefined
-                              }
-                            >
-                              {totalStr} mm
-                              {mismatch && <AlertTriangle className="w-3 h-3 text-amber-400" />}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="py-1 px-2 text-center text-purple-300 font-bold border-r border-[#444444]">
-                        {item.regrindStandard?.regrindCycles ?? '-'}
-                      </td>
-                      <td 
-                        className="py-1 px-2 text-slate-300 text-[11px] truncate max-w-[180px] border-r border-[#444444]" 
-                        title={isEn && item.regrindStandard?.note ? item.regrindStandard.note.replace(/\s*\([^)]*[\u0E00-\u0E7F][^)]*\)/g, '').trim() : item.regrindStandard?.note}
-                      >
-                        {item.regrindStandard?.note && item.regrindStandard?.note !== '-'
-                          ? (isEn
-                              ? item.regrindStandard.note.replace(/\s*\([^)]*[\u0E00-\u0E7F][^)]*\)/g, '').trim() || item.regrindStandard.note
-                              : item.regrindStandard.note)
-                          : '-'}
-                      </td>
+                      {collapsedGroups.regrindMatrix ? (
+                        <td
+                          onClick={() => toggleGroupCollapse('regrindMatrix')}
+                          className="py-1 px-2 text-center text-purple-300/90 border-r border-[#444444] text-[10px] tabular-nums cursor-pointer hover:bg-[#252b36]"
+                          title={isEn ? 'Click to expand Re-Grinding Matrix columns' : 'คลิกเพื่อขยายคอลัมน์มาตรฐานเจียร'}
+                        >
+                          {item.newSpecMm ? item.newSpecMm.toFixed(1) : '-'}→{item.scrapLimitMm ? item.scrapLimitMm.toFixed(1) : '-'}
+                        </td>
+                      ) : (
+                        <>
+                          <td className="py-1 px-2 text-center text-emerald-300 font-bold border-r border-[#444444] tabular-nums">
+                            {item.newSpecMm ? `${item.newSpecMm.toFixed(2)} mm` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-amber-300 font-bold border-r border-[#444444] tabular-nums">
+                            {item.scrapLimitMm ? `${item.scrapLimitMm.toFixed(2)} mm` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center border-r border-[#444444]">
+                            {isDisposable ? (
+                              <span className="text-[10px] text-[#C40045] bg-[#22000c] px-1 py-0.2 border border-[#C40045]">
+                                Disposable
+                              </span>
+                            ) : (
+                              <span className="text-purple-300 tabular-nums">{item.regrindStandard?.perGrindMm || '-'}</span>
+                            )}
+                          </td>
+                          <td className="py-1 px-2 text-center text-purple-300 border-r border-[#444444] tabular-nums">
+                            {(() => {
+                              const totalStr = item.regrindStandard?.totalGrindMm;
+                              if (totalStr === '-' || !totalStr) return '-';
+                              const totalNum = parseFloat(String(totalStr));
+                              const diff = (item.newSpecMm && item.scrapLimitMm) ? Number((item.newSpecMm - item.scrapLimitMm).toFixed(2)) : null;
+                              const mismatch = !isDisposable && diff !== null && Number.isFinite(totalNum) && Math.abs(diff - totalNum) > 0.02;
+                              return (
+                                <span
+                                  className={mismatch ? 'inline-flex items-center gap-1 text-amber-300 font-bold' : ''}
+                                  title={
+                                    mismatch
+                                      ? (isEn
+                                          ? `Warning: L₀ - L_min = ${diff?.toFixed(2)} mm ≠ Total ${totalNum.toFixed(2)} mm`
+                                          : `คำเตือน: L₀ - L_min = ${diff?.toFixed(2)} mm ≠ Total ${totalNum.toFixed(2)} mm`)
+                                      : undefined
+                                  }
+                                >
+                                  {totalStr} mm
+                                  {mismatch && <AlertTriangle className="w-3 h-3 text-amber-400" />}
+                                </span>
+                              );
+                            })()}
+                          </td>
+                          <td className="py-1 px-2 text-center text-purple-300 font-bold border-r border-[#444444] tabular-nums">
+                            {item.regrindStandard?.regrindCycles ?? '-'}
+                          </td>
+                          <td 
+                            className="py-1 px-2 text-slate-300 text-[11px] truncate max-w-[180px] border-r border-[#444444]" 
+                            title={isEn && item.regrindStandard?.note ? item.regrindStandard.note.replace(/\s*\([^)]*[\u0E00-\u0E7F][^)]*\)/g, '').trim() : item.regrindStandard?.note}
+                          >
+                            {item.regrindStandard?.note && item.regrindStandard?.note !== '-'
+                              ? (isEn
+                                  ? item.regrindStandard.note.replace(/\s*\([^)]*[\u0E00-\u0E7F][^)]*\)/g, '').trim() || item.regrindStandard.note
+                                  : item.regrindStandard.note)
+                              : '-'}
+                          </td>
+                        </>
+                      )}
 
-                      <td className="py-1 px-2 text-center text-cyan-300 font-bold border-r border-[#444444]">
-                        {item.purchasePriceThb ? `฿${item.purchasePriceThb.toLocaleString()}` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-center text-cyan-300 border-r border-[#444444]">
-                        {item.purchasePriceUsd ? `$${item.purchasePriceUsd.toLocaleString()}` : '-'}
-                      </td>
-                      <td className="py-1 px-2 text-slate-300 text-[11px] truncate max-w-[120px] border-r border-[#444444]" title={item.supplier}>
-                        {item.supplier || '-'}
-                      </td>
+                      {collapsedGroups.pricing ? (
+                        <td
+                          onClick={() => toggleGroupCollapse('pricing')}
+                          className="py-1 px-2 text-center text-cyan-300 font-bold border-r border-[#444444] text-[10px] tabular-nums cursor-pointer hover:bg-[#252b36]"
+                          title={isEn ? 'Click to expand Pricing & Supplier columns' : 'คลิกเพื่อขยายคอลัมน์ราคาและผู้ผลิต'}
+                        >
+                          {item.purchasePriceThb ? `฿${item.purchasePriceThb.toLocaleString()}` : '-'}
+                        </td>
+                      ) : (
+                        <>
+                          <td className="py-1 px-2 text-center text-cyan-300 font-bold border-r border-[#444444] tabular-nums">
+                            {item.purchasePriceThb ? `฿${item.purchasePriceThb.toLocaleString()}` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-center text-cyan-300 border-r border-[#444444] tabular-nums">
+                            {item.purchasePriceUsd ? `$${item.purchasePriceUsd.toLocaleString()}` : '-'}
+                          </td>
+                          <td className="py-1 px-2 text-slate-300 text-[11px] truncate max-w-[120px] border-r border-[#444444]" title={item.supplier}>
+                            {item.supplier || '-'}
+                          </td>
+                        </>
+                      )}
 
                       {/* 5. Row Action Buttons: Move, Edit and Delete */}
                       <td className="py-1 px-2 text-center">
@@ -2545,19 +2785,8 @@ export const PartMasterView: React.FC = () => {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const targetNoStr = window.prompt(
-                                  isEn
-                                    ? `Swap No. ${item.no} with No. ? (1-${partMasters.length})`
-                                    : `สลับตำแหน่ง No. ${item.no} กับ No. ? (1-${partMasters.length})`
-                                );
-                                if (targetNoStr) {
-                                  const targetNo = parseInt(targetNoStr);
-                                  if (!isNaN(targetNo) && targetNo >= 1 && targetNo <= partMasters.length) {
-                                    handleMovePart(item.partCode, 'swap', targetNo - 1);
-                                  } else {
-                                    showToast(isEn ? 'Please enter a valid row number.' : 'กรุณาระบุลำดับที่ถูกต้อง', 'error');
-                                  }
-                                }
+                                setSwapTargetPart(item);
+                                setSwapTargetPosInput(String(item.no));
                               }}
                               className="p-0.5 rounded text-sky-400 hover:text-sky-300 hover:bg-sky-400/10 cursor-pointer"
                               title={isEn ? 'Move to Position...' : 'ย้ายไปยังลำดับที่... (Move to Position)'}
@@ -2728,6 +2957,125 @@ export const PartMasterView: React.FC = () => {
               );
             })()}
           </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* 11. DISCARD UNSAVED CHANGES CONFIRMATION MODAL */}
+      {/* ======================================================== */}
+      {isDiscardConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setIsDiscardConfirmOpen(false)}
+        >
+          <div
+            className="bg-[#111520] border border-amber-500/50 rounded-xl p-5 max-w-sm w-full text-slate-100 shadow-2xl space-y-4 font-sans"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {isEn ? 'Discard unsaved edits?' : 'ยกเลิกการแก้ไขที่ยังไม่ได้บันทึก?'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1">
+                  {isEn
+                    ? 'You have unsaved changes in table edit mode. Discard them and exit?'
+                    : 'คุณมีการแก้ไขตัวเลขในตารางที่ยังไม่ได้บันทึก ต้องการละทิ้งการเปลี่ยนแปลงและออกใช่หรือไม่?'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-700/60">
+              <button
+                type="button"
+                onClick={() => setIsDiscardConfirmOpen(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                {isEn ? 'Keep Editing' : 'แก้ไขต่อ'}
+              </button>
+              <button
+                type="button"
+                onClick={confirmDiscardEdit}
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                {isEn ? 'Discard Changes' : 'ยืนยันยกเลิก'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* 12. MOVE TO POSITION / SWAP ROW MODAL */}
+      {/* ======================================================== */}
+      {swapTargetPart && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setSwapTargetPart(null)}
+        >
+          <form
+            className="bg-[#111520] border border-sky-500/50 rounded-xl p-5 max-w-sm w-full text-slate-100 shadow-2xl space-y-4 font-sans"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const targetNo = parseInt(swapTargetPosInput, 10);
+              if (!isNaN(targetNo) && targetNo >= 1 && targetNo <= partMasters.length) {
+                handleMovePart(swapTargetPart.partCode, 'swap', targetNo - 1);
+                setSwapTargetPart(null);
+              } else {
+                showToast(isEn ? `Please enter a valid row number (1–${partMasters.length}).` : `กรุณาระบุลำดับที่ถูกต้อง (1–${partMasters.length})`, 'error');
+              }
+            }}
+          >
+            <div className="flex items-center justify-between border-b border-slate-700/60 pb-2">
+              <div className="flex items-center gap-2">
+                <Repeat className="w-4 h-4 text-sky-400" />
+                <h3 className="text-sm font-bold text-white">
+                  {isEn ? 'Move Row Position' : 'ย้ายลำดับแถวชิ้นส่วน'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapTargetPart(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs text-slate-300">
+                {isEn
+                  ? `Move No. ${swapTargetPart.no} (${swapTargetPart.partName}) to row position (1–${partMasters.length}):`
+                  : `ย้ายรายการ No. ${swapTargetPart.no} (${swapTargetPart.partName}) ไปยังลำดับที่ (1–${partMasters.length}):`}
+              </p>
+              <input
+                type="number"
+                min={1}
+                max={partMasters.length}
+                autoFocus
+                value={swapTargetPosInput}
+                onChange={(e) => setSwapTargetPosInput(e.target.value)}
+                className="w-full bg-slate-900 border border-sky-500/60 rounded-lg px-3 py-2 text-sm font-mono font-bold text-white tabular-nums focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-700/60">
+              <button
+                type="button"
+                onClick={() => setSwapTargetPart(null)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                {isEn ? 'Cancel' : 'ยกเลิก'}
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                {isEn ? 'Move Row' : 'ย้ายลำดับ'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
