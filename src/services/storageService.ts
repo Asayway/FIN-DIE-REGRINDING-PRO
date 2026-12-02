@@ -185,7 +185,7 @@ class StorageService {
             const missingCanonicalSpecs =
               canonical.newSpecMm !== undefined && (curNewSpec === undefined || curScrap === undefined);
             const invalidEqualScrap =
-              curNewSpec !== undefined && curScrap !== undefined && curNewSpec > 0 && curScrap >= curNewSpec;
+              !isNonRegrind && curNewSpec !== undefined && curScrap !== undefined && curNewSpec > 0 && curScrap >= curNewSpec;
             const wrongBurringDispose =
               pm.partName?.toUpperCase().includes('BURRING') &&
               (curPerGrind.toLowerCase().includes('dispose') || pm.maintenanceType === 'DISPOSE');
@@ -234,7 +234,13 @@ class StorageService {
           let lifeChanged = false;
           parsedLife.forEach((ls: any) => {
             const rawCode = ls.partCode || ls.configKey?.partCode || '';
-            const drawingCode = rawCode.includes('DWG-') ? rawCode.slice(rawCode.indexOf('DWG-')) : rawCode;
+            const drawingCode = canonicalByCode.has(rawCode)
+              ? rawCode
+              : rawCode.includes('DWG-')
+                ? rawCode.slice(rawCode.indexOf('DWG-'))
+                : rawCode.includes('P-82174')
+                  ? 'P-82174'
+                  : rawCode;
             const canonical = canonicalByCode.get(drawingCode);
             if (!canonical) return;
 
@@ -249,7 +255,7 @@ class StorageService {
 
             const needsRepair =
               (canonical.newSpecMm !== undefined && (curNew === undefined || curScrap === undefined)) ||
-              (curNew !== undefined && curScrap !== undefined && curNew > 0 && curScrap >= curNew) ||
+              (!isNonRegrind && curNew !== undefined && curScrap !== undefined && curNew > 0 && curScrap >= curNew) ||
               (!isNonRegrind && curNew !== undefined && curScrap !== undefined && Math.abs((curNew - curScrap) - stdTotalNum) > 0.02) ||
               (curMaxCycles !== expectedMaxCycles);
 
@@ -283,7 +289,13 @@ class StorageService {
           let regrindChanged = false;
           parsedRegrind.forEach((std: any) => {
             const rawCode = std.partCode || '';
-            const drawingCode = rawCode.includes('DWG-') ? rawCode.slice(rawCode.indexOf('DWG-')) : rawCode;
+            const drawingCode = canonicalByCode.has(rawCode)
+              ? rawCode
+              : rawCode.includes('DWG-')
+                ? rawCode.slice(rawCode.indexOf('DWG-'))
+                : rawCode.includes('P-82174')
+                  ? 'P-82174'
+                  : rawCode;
             const canonical = canonicalByCode.get(drawingCode);
             if (!canonical) return;
 
@@ -650,17 +662,30 @@ class StorageService {
   }
 
   public savePartMaster(part: PartMaster): void {
+    const syncedPart: any = { ...part };
+    const thbPrice = syncedPart.purchasePriceThb ?? syncedPart.unitPriceThb ?? syncedPart.unitCostThb;
+    const usdPrice = syncedPart.purchasePriceUsd ?? syncedPart.unitPriceUsd;
+    if (thbPrice !== undefined) {
+      syncedPart.purchasePriceThb = thbPrice;
+      syncedPart.unitPriceThb = thbPrice;
+      syncedPart.unitCostThb = thbPrice;
+    }
+    if (usdPrice !== undefined) {
+      syncedPart.purchasePriceUsd = usdPrice;
+      syncedPart.unitPriceUsd = usdPrice;
+    }
+
     const list = this.getPartMasters();
-    const idx = list.findIndex(p => p.partCode === part.partCode);
+    const idx = list.findIndex(p => p.partCode === syncedPart.partCode);
     if (idx >= 0) {
-      list[idx] = part;
+      list[idx] = syncedPart;
       // Sync names across configuration stores
-      this.syncPartNameChanges(part.partCode, part.partName, part.stageName);
+      this.syncPartNameChanges(syncedPart.partCode, syncedPart.partName, syncedPart.stageName);
     } else {
-      list.push(part);
+      list.push(syncedPart);
     }
     safeStorage.setItem(STORAGE_KEYS.PART_MASTERS, JSON.stringify(list));
-    this.addAuditLog('SYSTEM', `Updated Part Master: ${part.partCode} (${part.partName})`, `อัปเดตข้อมูลชิ้นส่วนหลัก ${part.partName}`);
+    this.addAuditLog('SYSTEM', `Updated Part Master: ${syncedPart.partCode} (${syncedPart.partName})`, `อัปเดตข้อมูลชิ้นส่วนหลัก ${syncedPart.partName}`);
     this.notify();
   }
 
@@ -746,8 +771,18 @@ class StorageService {
   }
 
   public savePartMastersBulk(parts: PartMaster[], lifeStds: PartLifeStandard[]): void {
+    const syncedParts = parts.map((p: any) => {
+      const thbPrice = p.purchasePriceThb ?? p.unitPriceThb ?? p.unitCostThb;
+      const usdPrice = p.purchasePriceUsd ?? p.unitPriceUsd;
+      return {
+        ...p,
+        ...(thbPrice !== undefined ? { purchasePriceThb: thbPrice, unitPriceThb: thbPrice, unitCostThb: thbPrice } : {}),
+        ...(usdPrice !== undefined ? { purchasePriceUsd: usdPrice, unitPriceUsd: usdPrice } : {})
+      };
+    });
+
     // Save part masters
-    safeStorage.setItem(STORAGE_KEYS.PART_MASTERS, JSON.stringify(parts));
+    safeStorage.setItem(STORAGE_KEYS.PART_MASTERS, JSON.stringify(syncedParts));
     
     // Save life standards
     safeStorage.setItem(STORAGE_KEYS.LIFE_STANDARDS, JSON.stringify(lifeStds));
@@ -4401,7 +4436,7 @@ class StorageService {
 
   public getUsdExchangeRate(): number {
     const rate = Number(this.getSettings().usdExchangeRate);
-    return Number.isFinite(rate) && rate > 0 ? rate : 35.0;
+    return Number.isFinite(rate) && rate > 0 ? rate : 34.5;
   }
 
   // ==========================================

@@ -19,7 +19,6 @@ export const DEFAULT_STAGE_GROUPS: string[] = [
   'S1/S0 MODEL CENTER NOTCH',
   'SJ / SK MODEL CENTER NOTCH',
   'CORNER CUT',
-  'S5 CENTER NOTCH',
   'HITCH FEED',
   'NEW CORRUGATE'
 ];
@@ -150,20 +149,40 @@ export function deriveLogicalStage(partName: string, currentStageName?: string, 
     const m = findInGroups('SIDE CUT');
     if (m) return m;
   }
-  if (combined.includes('S5') || (combined.includes('CENTER NOTCH') && combined.includes('S5'))) {
-    const m = findInGroups('S5 CENTER NOTCH');
+  if (combined.includes('SJ / SK') && combined.includes('CORNER CUT') && combined.includes('DIE')) {
+    const m = findInGroups('SJ / SK MODEL CORNER CUT DIE');
     if (m) return m;
   }
-  if (combined.includes('S1') || (combined.includes('CENTER NOTCH') && combined.includes('S1'))) {
-    const m = findInGroups('S1 CENTER NOTCH');
+  if (combined.includes('SJ / SK') && combined.includes('CORNER CUT')) {
+    const m = findInGroups('SJ / SK MODEL CORNER CUT PUNCH');
+    if (m) return m;
+  }
+  if (combined.includes('CORNER CUT') && combined.includes('S1/S0')) {
+    const m = findInGroups('SJ / SK MODEL CENTER NOTCH');
+    if (m) return m;
+  }
+  if (combined.includes('S5') || (combined.includes('SJ / SK') && combined.includes('CENTER NOTCH'))) {
+    const m = findInGroups('SJ / SK MODEL CENTER NOTCH');
+    if (m) return m;
+  }
+  if (combined.includes('S1') && combined.includes('DIE PUNCH')) {
+    const m = findInGroups('S1/S0 MODEL CENTER DIE PUNCH');
+    if (m) return m;
+  }
+  if (combined.includes('S1') || (combined.includes('CENTER NOTCH') && (combined.includes('S1') || combined.includes('S0')))) {
+    const m = findInGroups('S1/S0 MODEL CENTER NOTCH');
     if (m) return m;
   }
   if (combined.includes('CENTER NOTCH') || combined.includes('NOTCH')) {
-    const m = findInGroups('S5 CENTER NOTCH') || findInGroups('S1 CENTER NOTCH') || findInGroups('CORNER CUT');
+    const m = findInGroups('S1/S0 MODEL CENTER NOTCH') || findInGroups('SJ / SK MODEL CENTER NOTCH') || findInGroups('CORNER CUT');
     if (m) return m;
   }
   if (combined.includes('CORNER CUT')) {
-    const m = findInGroups('CORNER CUT');
+    const m = findInGroups('CORNER CUT') || findInGroups('SJ / SK MODEL CORNER CUT PUNCH') || findInGroups('SJ / SK MODEL CORNER CUT DIE');
+    if (m) return m;
+  }
+  if (combined.includes('NEW CORRUGATE') || combined.includes('CORRUGATE')) {
+    const m = findInGroups('NEW CORRUGATE');
     if (m) return m;
   }
   if (combined.includes('HITCH') || combined.includes('SIECH') || combined.includes('FEED PIN') || combined.includes('PILOT')) {
@@ -253,13 +272,13 @@ export function isPartMatchingInteractiveStage(
   }
 
   // 10. S1 CENTER NOTCH STAGE
-  if (ls.includes('S1 CENTER NOTCH')) {
-    return ipStage.includes('S1 CENTER NOTCH');
+  if (ls.includes('S1 CENTER NOTCH') || ls.includes('S1/S0 MODEL CENTER')) {
+    return ipStage.includes('S1/S0 MODEL CENTER') || ipStage.includes('S1 CENTER NOTCH');
   }
 
   // 11. S5 CENTER NOTCH STAGE
-  if (ls.includes('S5 CENTER NOTCH')) {
-    return ipStage.includes('S5 CENTER NOTCH');
+  if (ls.includes('S5 CENTER NOTCH') || ls.includes('SJ / SK MODEL CENTER NOTCH')) {
+    return ipStage.includes('SJ / SK MODEL CENTER NOTCH') || ipStage.includes('S5 CENTER NOTCH');
   }
 
   // 12. CORNER CUT STAGE

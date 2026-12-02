@@ -23,8 +23,8 @@ import {
 
 import { MOLD_DIE_MASTER_ITEMS_2025 } from './moldDieMasterData';
 
-export const SEED_DATA_VERSION = '2025.02-79-PARTS-CANONICAL-V7';
-export const SEED_SOURCE_LABEL = 'List Spare Parts Mold & Die Heat Exchanger - 79 Canonical Parts 2025';
+export const SEED_DATA_VERSION = '2025.03-80-PARTS-CANONICAL-V8';
+export const SEED_SOURCE_LABEL = 'List Spare Parts Mold & Die Heat Exchanger - 80 Canonical Parts 2025';
 
 export const INITIAL_USERS: User[] = [
   {
@@ -169,8 +169,74 @@ export const getActiveLinesForPart = (item: any): ('E1' | 'E2' | 'E3-1' | 'E3-2'
 };
 
 // -------------------------------------------------------------
-// 1. CANONICAL PART MASTERS (70 Canonical Parts matching Master Sheet 100%)
+// 1. CANONICAL PART MASTERS (80 Canonical Parts matching Master Sheet 100%)
 // -------------------------------------------------------------
+const EXACT_SEED_PRICE_MAP: Record<string, { thb: number; usd: number; supplier: string }> = {
+  'DWG-PB-001': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+  'DWG-PB-002': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+  'P-82174': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
+  'DWG-PB-003': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+  'DWG-PB-004': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+  'DWG-PB-005': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
+  'DWG-IR-001': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
+  'DWG-IR-002': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
+  'DWG-IR-003': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
+  'DWG-IR-004': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
+  'DWG-LV-001': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
+  'DWG-LV-002': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
+  'DWG-RF-001': { thb: 2335.65, usd: 67.7, supplier: 'KISUNG' },
+  'DWG-RF-002': { thb: 9287.40, usd: 269.2, supplier: 'KISUNG' },
+  'DWG-S1-005': { thb: 10000.17, usd: 289.86, supplier: 'KISUNG' },
+  'DWG-S1-006': { thb: 8249.99, usd: 239.13, supplier: 'KISUNG' },
+  'DWG-S1-007': { thb: 9000.01, usd: 260.87, supplier: 'KISUNG' },
+  'DWG-S1-008': { thb: 10749.85, usd: 311.59, supplier: 'KISUNG' },
+  'DWG-S1-009': { thb: 8749.89, usd: 253.62, supplier: 'KISUNG' },
+  'DWG-S1-010': { thb: 9499.92, usd: 275.36, supplier: 'KISUNG' },
+  'DWG-S1-011': { thb: 10749.85, usd: 311.59, supplier: 'KISUNG' },
+  'DWG-S1-012': { thb: 8749.89, usd: 253.62, supplier: 'KISUNG' },
+  'DWG-S1-013': { thb: 9499.92, usd: 275.36, supplier: 'KISUNG' },
+  'DWG-S1-014': { thb: 10749.85, usd: 311.59, supplier: 'KISUNG' },
+  'DWG-CC-001': { thb: 12500.04, usd: 362.32, supplier: 'KISUNG' },
+  'DWG-CC-002': { thb: 11250.10, usd: 326.09, supplier: 'KISUNG' }
+};
+
+export const resolveDefaultSeedPricing = (item: { drawingNo?: string; stage: string; partName: string }) => {
+  const exact = item.drawingNo ? EXACT_SEED_PRICE_MAP[item.drawingNo] : undefined;
+  if (exact) {
+    return exact;
+  }
+
+  const stageUpper = (item.stage || '').toUpperCase();
+  const nameUpper = (item.partName || '').toUpperCase();
+  const isDie = nameUpper.includes('DIE');
+  let usd = 120.0;
+
+  if (stageUpper.includes('REFLARE')) {
+    usd = nameUpper.includes('Ø7') ? 280.0 : 100.0;
+  } else if (stageUpper.includes('ROW SLIT')) {
+    usd = 200.0;
+  } else if (stageUpper.includes('WIDE LOWER')) {
+    usd = 65.0;
+  } else if (stageUpper.includes('SLIT')) {
+    usd = isDie ? 320.0 : 120.0;
+  } else if (stageUpper.includes('CUT OFF')) {
+    usd = isDie ? 280.0 : 220.0;
+  } else if (stageUpper.includes('SIDE CUT')) {
+    usd = isDie ? 300.0 : 250.0;
+  } else if (stageUpper.includes('CORNER CUT DIE')) {
+    usd = 362.32;
+  } else if (stageUpper.includes('CORNER CUT')) {
+    usd = isDie ? 362.32 : 344.21;
+  } else if (stageUpper.includes('CENTER NOTCH') || stageUpper.includes('CENTER DIE')) {
+    usd = isDie ? 311.59 : 275.36;
+  } else if (stageUpper.includes('HITCH FEED')) {
+    usd = 35.0;
+  }
+
+  const thb = Number((usd * 34.5).toFixed(2));
+  return { thb, usd: Number(usd.toFixed(2)), supplier: 'KISUNG' };
+};
+
 export const INITIAL_PART_MASTERS: PartMaster[] = MOLD_DIE_MASTER_ITEMS_2025.map((item) => {
   const isDie = item.partName.toUpperCase().includes('DIE');
   const isBlade = item.partName.toUpperCase().includes('BLADE');
@@ -179,26 +245,10 @@ export const INITIAL_PART_MASTERS: PartMaster[] = MOLD_DIE_MASTER_ITEMS_2025.map
   const tubeSizeCompat = item.partName.includes('Ø5') ? 'Ø5' : item.partName.includes('Ø7') ? 'Ø7' : 'BOTH';
   const isDisposable = item.regrindStandard.perGrindMm.toLowerCase().includes('dispose') || item.regrindStandard.note.toLowerCase().includes('dispose');
 
-  const priceMap: Record<string, { thb: number; usd: number; supplier: string }> = {
-    'DWG-PB-001': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
-    'DWG-PB-002': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
-    'DWG-P-82174': { thb: 837.66, usd: 24.28, supplier: 'KISUNG' },
-    'DWG-PB-003': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
-    'DWG-PB-004': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
-    'DWG-PB-005': { thb: 937.37, usd: 27.17, supplier: 'KISUNG' },
-    'DWG-IR-001': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
-    'DWG-IR-002': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
-    'DWG-IR-003': { thb: 3184.35, usd: 92.3, supplier: 'KISUNG' },
-    'DWG-IR-004': { thb: 2521.95, usd: 73.1, supplier: 'KISUNG' },
-    'DWG-LV-001': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
-    'DWG-LV-002': { thb: 1990.65, usd: 57.7, supplier: 'KISUNG' },
-    'DWG-RF-001': { thb: 2335.65, usd: 67.7, supplier: 'KISUNG' },
-    'DWG-RF-002': { thb: 9287.40, usd: 269.2, supplier: 'KISUNG' }
-  };
-  const customPrice = priceMap[item.drawingNo];
-  const unitCostThb = customPrice ? customPrice.thb : (isDie ? 18000 : 12000);
-  const unitPriceUsd = customPrice ? customPrice.usd : Number((unitCostThb / 34.5).toFixed(2));
-  const supplierName = customPrice ? customPrice.supplier : 'MISUMI / SAN-EI';
+  const resolvedPrice = resolveDefaultSeedPricing(item);
+  const unitCostThb = resolvedPrice.thb;
+  const unitPriceUsd = resolvedPrice.usd;
+  const supplierName = resolvedPrice.supplier;
 
   return {
     partCode: item.drawingNo || `PM-${String(item.no).padStart(3, '0')}`,
@@ -212,6 +262,8 @@ export const INITIAL_PART_MASTERS: PartMaster[] = MOLD_DIE_MASTER_ITEMS_2025.map
     unitCostThb,
     unitPriceThb: unitCostThb,
     unitPriceUsd,
+    purchasePriceThb: unitCostThb,
+    purchasePriceUsd: unitPriceUsd,
     supplier: supplierName,
     supplierName,
     description: `${item.stage} - ${item.partName}`,
@@ -635,11 +687,12 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item) => {
 // -------------------------------------------------------------
 export const INITIAL_SPARE_STOCKS: SpareStockItem[] = [];
 
-// 5.1 First: Canonical Stock for each 70 tools
+// 5.1 First: Canonical Stock for each 80 tools
 MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
   const totalInstalled = item.installQty.totalQty || 0;
   const safetyStock = Math.max(2, Math.ceil(totalInstalled * 0.2));
   const currentStock = Math.max(safetyStock, totalInstalled);
+  const resolvedPrice = resolveDefaultSeedPricing(item);
 
   INITIAL_SPARE_STOCKS.push({
     id: `STK-${item.drawingNo}`,
@@ -662,7 +715,7 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
     prApprovalStatus: 'N/A',
     poNumber: '',
     poDate: '',
-    supplier: 'MISUMI THAILAND / SAN-EI',
+    supplier: resolvedPrice.supplier,
     orderedQuantity: 0,
     confirmedQuantity: 0,
     expectedDeliveryDate: '',
@@ -676,8 +729,8 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
     combinedRisk: 'NORMAL',
     stageName: item.stage,
     tubeSize: item.partName.includes('Ø5') ? 'Ø5' : item.partName.includes('Ø7') ? 'Ø7' : 'BOTH',
-    unitCostThb: item.partName.toUpperCase().includes('DIE') ? 18000 : 12000,
-    unitPriceThb: item.partName.toUpperCase().includes('DIE') ? 18000 : 12000,
+    unitCostThb: resolvedPrice.thb,
+    unitPriceThb: resolvedPrice.thb,
     currentStockQty: currentStock,
     backupTargetQty: totalInstalled,
     safetyStockMin: safetyStock,
@@ -691,6 +744,7 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
 // 5.2 Second: Line-scoped spare stock
 MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
   const activeLines = getActiveLinesForPart(item);
+  const resolvedPrice = resolveDefaultSeedPricing(item);
   activeLines.forEach((lineId) => {
     const lineKey = lineId.toLowerCase().replace('-', '_') as 'e1' | 'e2' | 'e3_1' | 'e3_2' | 'e3_3' | 'e4' | 'e5';
     const totalInstalled = item.installQty[lineKey] || 0;
@@ -720,7 +774,7 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
       prApprovalStatus: 'N/A',
       poNumber: '',
       poDate: '',
-      supplier: 'MISUMI THAILAND / SAN-EI',
+      supplier: resolvedPrice.supplier,
       orderedQuantity: 0,
       confirmedQuantity: 0,
       expectedDeliveryDate: '',
@@ -734,15 +788,15 @@ MOLD_DIE_MASTER_ITEMS_2025.forEach((item, idx) => {
       combinedRisk: 'NORMAL',
       stageName: item.stage,
       tubeSize: item.partName.includes('Ø5') ? 'Ø5' : item.partName.includes('Ø7') ? 'Ø7' : 'BOTH',
-      unitCostThb: item.partName.toUpperCase().includes('DIE') ? 18000 : 12000,
-      unitPriceThb: item.partName.toUpperCase().includes('DIE') ? 18000 : 12000,
+      unitCostThb: resolvedPrice.thb,
+      unitPriceThb: resolvedPrice.thb,
       currentStockQty: currentStock,
       backupTargetQty: totalInstalled,
       safetyStockMin: safetyStock,
       safetyStockQty: safetyStock,
       onOrderQty: 0,
       orderStatus: 'NOT REQUIRED',
-      supplierName: 'MISUMI THAILAND / SAN-EI',
+      supplierName: resolvedPrice.supplier,
       leadTimeDays: 20,
       storageLocation: `RACK-${lineId}-${String((idx % 12) + 1).padStart(2, '0')}`,
       isImportedSeed: true
@@ -851,7 +905,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   enableSoundAlerts: true,
   tvAutoCycleIntervalSec: 15,
   stageDisplayMode: 'DETAILED',
-  usdExchangeRate: 35.0
+  usdExchangeRate: 34.5
 };
 
 export const DEFAULT_PLC_CONFIG: PLCConfig = {

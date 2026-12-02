@@ -101,7 +101,7 @@ export interface UnifiedPartMasterRow {
   supplier?: string;
 }
 
-export const USD_EXCHANGE_RATE = 35.0;
+export const USD_EXCHANGE_RATE = 34.5;
 
 export {
   normalizeToMillion,
@@ -345,6 +345,11 @@ export const PartMasterView: React.FC = () => {
         if (qE5 > 0) applicableLines.push('E5');
       }
 
+      const rawThb = pm.purchasePriceThb || (pm as any).unitPriceThb || (pm.unitCostThb > 0 ? pm.unitCostThb : 0);
+      const rawUsd = pm.purchasePriceUsd || (pm as any).unitPriceUsd || 0;
+      const resolvedThb = rawThb > 0 ? rawThb : (rawUsd > 0 ? convertUsdToThb(rawUsd, exchangeRate) : undefined);
+      const resolvedUsd = rawUsd > 0 ? rawUsd : (rawThb > 0 ? convertThbToUsd(rawThb, exchangeRate) : 0);
+
       return {
         no: idx + 1,
         partCode: pm.partCode,
@@ -383,8 +388,8 @@ export const PartMasterView: React.FC = () => {
           regrindCycles: maxCycles,
           note
         },
-        purchasePriceThb: pm.purchasePriceThb || (pm.purchasePriceUsd ? convertUsdToThb(pm.purchasePriceUsd, exchangeRate) : undefined),
-        purchasePriceUsd: pm.purchasePriceUsd || (pm.purchasePriceThb ? convertThbToUsd(pm.purchasePriceThb, exchangeRate) : 0),
+        purchasePriceThb: resolvedThb,
+        purchasePriceUsd: resolvedUsd,
         expectedShotLife: pm.expectedShotLife,
         supplier: pm.supplier || 'KISUNG'
       };
@@ -490,7 +495,7 @@ export const PartMasterView: React.FC = () => {
       category: 'PUNCH',
       drawingNumber: code,
       unit: 'PCS',
-      unitCostThb: 0,
+      unitCostThb: newRowData.purchasePriceThb || 0,
       tubeSizeCompat: 'BOTH',
       purchasePriceThb: newRowData.purchasePriceThb,
       purchasePriceUsd: newRowData.purchasePriceUsd,
@@ -631,6 +636,7 @@ export const PartMasterView: React.FC = () => {
         partName: inlineEditRowData.partName,
         partNameTh: inlineEditRowData.partName,
         stageName: inlineEditRowData.stage,
+        unitCostThb: inlineEditRowData.purchasePriceThb || 0,
         purchasePriceThb: inlineEditRowData.purchasePriceThb,
         purchasePriceUsd: inlineEditRowData.purchasePriceUsd,
         expectedShotLife: inlineEditRowData.expectedShotLife,
@@ -824,6 +830,7 @@ export const PartMasterView: React.FC = () => {
             partName: rowEdit.partName,
             partNameTh: rowEdit.partName,
             stageName: rowEdit.stage,
+            unitCostThb: rowEdit.purchasePriceThb || 0,
             purchasePriceThb: rowEdit.purchasePriceThb,
             purchasePriceUsd: rowEdit.purchasePriceUsd,
             expectedShotLife: rowEdit.expectedShotLife,

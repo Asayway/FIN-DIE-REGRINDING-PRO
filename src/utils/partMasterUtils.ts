@@ -342,7 +342,7 @@ export const resolveCanonicalPartSpecs = (
     exchangeRate?: number;
   } = {}
 ): CanonicalPartSpecsResult => {
-  const { lineId, lifeStd, regrindStd, lineConfigs = [], exchangeRate = 35.0 } = options;
+  const { lineId, lifeStd, regrindStd, lineConfigs = [], exchangeRate = 34.5 } = options;
   const defaultSpecs = getPartDefaultSpecs(pm.partName);
   const isDie = pm.category === 'DIE' || pm.partName.toUpperCase().includes('DIE');
   const isBlade = pm.category === 'BLADE' || pm.partName.toUpperCase().includes('BLADE');
@@ -443,9 +443,9 @@ export const resolveCanonicalPartSpecs = (
     : (cyclesRaw || String(matrixCalc.regrindCycles) || `${maxRegrindCount} time`);
 
   // Bidirectional THB <-> USD resolution (returns 0 when unset — never synthetic 12,500)
-  const safeRate = Number.isFinite(exchangeRate) && exchangeRate > 0 ? exchangeRate : 35.0;
-  const rawThb = Number(pm.purchasePriceThb || 0);
-  const rawUsd = Number(pm.purchasePriceUsd || 0);
+  const safeRate = Number.isFinite(exchangeRate) && exchangeRate > 0 ? exchangeRate : 34.5;
+  const rawThb = Number(pm.purchasePriceThb || (pm as any).unitPriceThb || pm.unitCostThb || 0);
+  const rawUsd = Number(pm.purchasePriceUsd || (pm as any).unitPriceUsd || 0);
   const purchasePriceThb = rawThb > 0
     ? Number(rawThb.toFixed(2))
     : (rawUsd > 0 ? Number((rawUsd * safeRate).toFixed(2)) : 0);
