@@ -183,20 +183,24 @@ function getRecordShiftHourOffset(rec: RegrindingRecord, targetDateStr: string):
 }
 
 function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster) {
+  const isScrap = resolveUnifiedStatusKey(rec) === 'SCRAP';
   const qty = Math.max(1, Number(rec.quantity) || 1);
-  const laborMinutes =
-    rec.laborTimeMinutes !== undefined
-      ? Number(rec.laborTimeMinutes)
-      : Math.round((rec.laborHours !== undefined ? Number(rec.laborHours) : 1) * 60);
-  const laborCost =
-    rec.laborCostThb !== undefined
-      ? Number(rec.laborCostThb)
-      : Math.round((laborMinutes / 60) * 180);
-  const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
-  const repairCost =
-    rec.totalTrueCost !== undefined
-      ? Number(rec.totalTrueCost)
-      : laborCost + spareCost;
+  const laborMinutes = isScrap
+    ? 0
+    : rec.laborTimeMinutes !== undefined
+    ? Number(rec.laborTimeMinutes)
+    : Math.round((rec.laborHours !== undefined ? Number(rec.laborHours) : 1) * 60);
+  const laborCost = isScrap
+    ? 0
+    : rec.laborCostThb !== undefined
+    ? Number(rec.laborCostThb)
+    : Math.round((laborMinutes / 60) * 180);
+  const spareCost = isScrap ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
+  const repairCost = isScrap
+    ? 0
+    : rec.totalTrueCost !== undefined
+    ? Number(rec.totalTrueCost)
+    : laborCost + spareCost;
 
   const canonicalUnitPrice = partMaster
     ? resolveCanonicalPartSpecs(partMaster, {
@@ -206,17 +210,20 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
     : 0;
 
   const newPrice =
-    rec.newPartPriceTotal !== undefined
+    rec.replacementCostThb !== undefined
+      ? Number(rec.replacementCostThb)
+      : rec.newPartPriceTotal !== undefined
       ? Number(rec.newPartPriceTotal)
       : rec.newPartPriceThb !== undefined
       ? Number(rec.newPartPriceThb)
       : Number((canonicalUnitPrice * qty).toFixed(2));
 
   const explicitSaving = rec.netSavingTHB ?? rec.netSavingThb;
-  const netSaving =
-    explicitSaving !== undefined
-      ? Math.max(0, Number(explicitSaving))
-      : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
+  const netSaving = isScrap
+    ? 0
+    : explicitSaving !== undefined
+    ? Math.max(0, Number(explicitSaving))
+    : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
 
   return {
     qty,

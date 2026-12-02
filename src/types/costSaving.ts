@@ -361,6 +361,7 @@ export interface TrueJobCostSimulationInput {
   quantityPieces: number; // e.g. 5 pcs in this job batch
   newPurchasePricePerPiece: number; // e.g. 2,500 THB per new tool
   targetToolLifeShots?: number; // e.g. 15,000,000 shots
+  isScrapOrNonRegrindable?: boolean; // True when part cannot be reground -> 0 repair cost & 0 saving
 }
 
 export interface TrueJobCostSimulationResult {
@@ -401,6 +402,7 @@ export interface TrueJobCostSimulationResult {
   step5TotalNewToolEquivalentCost: number;
   step5NetCostSaving: number;
   step5SavingPercentage: number;
+  isScrapOrNonRegrindable?: boolean;
 }
 
 

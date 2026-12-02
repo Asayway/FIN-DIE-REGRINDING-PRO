@@ -257,24 +257,36 @@ export function exportRegrindingHistoryExcel(
             : rec.defectReason))
       : (isEn ? 'NORMAL WEAR' : 'NORMAL WEAR (สึกหรอปกติ)');
 
-    const laborMinutes = rec.laborTimeMinutes !== undefined
+    const isScrapRow = statusKey === 'SCRAP';
+
+    const laborMinutes = isScrapRow
+      ? 0
+      : rec.laborTimeMinutes !== undefined
       ? rec.laborTimeMinutes
       : Math.round((rec.laborHours !== undefined ? rec.laborHours : 1) * 60);
 
-    const laborCost = rec.laborCostThb !== undefined
+    const laborCost = isScrapRow
+      ? 0
+      : rec.laborCostThb !== undefined
       ? rec.laborCostThb
       : Math.round((laborMinutes / 60) * 180);
 
-    const newPrice = rec.newPartPriceThb !== undefined
+    const newPrice = rec.replacementCostThb !== undefined
+      ? rec.replacementCostThb
+      : rec.newPartPriceThb !== undefined
       ? rec.newPartPriceThb
       : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
 
-    const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
-    const netSaving = rec.netSavingThb !== undefined
+    const spareCost = isScrapRow ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
+    const netSaving = isScrapRow
+      ? 0
+      : rec.netSavingThb !== undefined
       ? rec.netSavingThb
       : (newPrice > 0 ? Math.max(0, newPrice - (laborCost + spareCost)) : 0);
 
-    const savingPctRaw = rec.savingPercent !== undefined
+    const savingPctRaw = isScrapRow
+      ? '0'
+      : rec.savingPercent !== undefined
       ? (typeof rec.savingPercent === 'number'
           ? rec.savingPercent.toFixed(1)
           : String(rec.savingPercent).replace(/%/g, '').trim())

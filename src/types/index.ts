@@ -648,6 +648,10 @@ export interface RegrindingRecord {
   newPartPriceTotal?: number; // Total purchase value for batch (THB)
   netSavingTHB?: number; // Net Money Saved in THB
   netSavingPct?: number; // Net Savings %
+  replacementCostThb?: number; // New procurement replacement value when scrapped
+  prematureScrapLossThb?: number; // Unused residual value lost on premature scrap
+  scrapClassification?: 'NORMAL_EOL' | 'PREMATURE_SCRAP';
+  remainingLifePctBeforeScrap?: number;
   wheelWearCost?: number;
   dressingToolCost?: number;
   sundriesCost?: number;

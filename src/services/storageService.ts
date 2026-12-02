@@ -2991,10 +2991,16 @@ class StorageService {
       computedStatus = 'WAITING REGRIND';
     }
 
-    const calcLaborMinutes = record.laborTimeMinutes !== undefined
+    const isScrapRecord = computedStatus === 'SCRAP';
+
+    const calcLaborMinutes = isScrapRecord
+      ? 0
+      : record.laborTimeMinutes !== undefined
       ? record.laborTimeMinutes
       : Math.round((record.laborHours !== undefined ? record.laborHours : 1) * 60);
-    const calcLaborCost = record.laborCostThb !== undefined
+    const calcLaborCost = isScrapRecord
+      ? 0
+      : record.laborCostThb !== undefined
       ? record.laborCostThb
       : Math.round((calcLaborMinutes / 60) * 180);
     
@@ -3012,15 +3018,19 @@ class StorageService {
       ? record.newPartPriceThb
       : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
 
-    const calcSpareCost = record.sparePartsCost !== undefined ? Number(record.sparePartsCost) : 0;
+    const calcSpareCost = isScrapRecord ? 0 : (record.sparePartsCost !== undefined ? Number(record.sparePartsCost) : 0);
     const calcTotalPrice = record.newPartPriceTotal !== undefined
       ? record.newPartPriceTotal
       : Number((calcNewPrice * (record.quantity !== undefined ? record.quantity : 1)).toFixed(2));
-    const calcTotalCost = record.totalTrueCost !== undefined ? record.totalTrueCost : (calcLaborCost + calcSpareCost);
-    const calcNetSaving = record.netSavingThb !== undefined
+    const calcTotalCost = isScrapRecord ? 0 : (record.totalTrueCost !== undefined ? record.totalTrueCost : (calcLaborCost + calcSpareCost));
+    const calcNetSaving = isScrapRecord
+      ? 0
+      : record.netSavingThb !== undefined
       ? record.netSavingThb
       : (calcTotalPrice > 0 ? Math.max(0, calcTotalPrice - calcTotalCost) : 0);
-    const calcSavingPercent = calcTotalPrice > 0
+    const calcSavingPercent = isScrapRecord
+      ? '0%'
+      : calcTotalPrice > 0
       ? ((calcNetSaving / calcTotalPrice) * 100).toFixed(1) + '%'
       : '0%';
 
@@ -3051,10 +3061,10 @@ class StorageService {
       laborCostThb: calcLaborCost,
       newPartPriceThb: calcNewPrice,
       newPartPriceTotal: calcTotalPrice,
-      totalTrueCost: record.totalTrueCost,
+      totalTrueCost: isScrapRecord ? 0 : record.totalTrueCost,
       netSavingThb: calcNetSaving,
-      netSavingTHB: record.netSavingTHB !== undefined ? record.netSavingTHB : calcNetSaving,
-      netSavingPct: record.netSavingPct,
+      netSavingTHB: isScrapRecord ? 0 : (record.netSavingTHB !== undefined ? record.netSavingTHB : calcNetSaving),
+      netSavingPct: isScrapRecord ? 0 : record.netSavingPct,
       savingPercent: calcSavingPercent,
       regrindCountBefore: regrindBefore,
       regrindCountAfter: regrindAfter,
@@ -3064,9 +3074,9 @@ class StorageService {
       supplierOrInternalProcess: record.supplierOrInternalProcess || 'INTERNAL_TOOL_ROOM',
       vendorName: record.vendorName || (record.supplierOrInternalProcess === 'EXTERNAL_VENDOR' ? 'External Tooling Specialist' : 'Internal Die Tool Room'),
       workOrder: record.workOrder || `WO-RGD-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`,
-      cost: record.cost !== undefined ? Number(record.cost) : calcLaborCost,
+      cost: isScrapRecord ? 0 : (record.cost !== undefined ? Number(record.cost) : calcLaborCost),
       laborHours: Number((calcLaborMinutes / 60).toFixed(2)),
-      sparePartsUsed: record.sparePartsUsed || '',
+      sparePartsUsed: isScrapRecord ? '' : (record.sparePartsUsed || ''),
       sparePartsCost: calcSpareCost,
       performedBy: record.performedBy || user.name,
       verifiedBy: record.verifiedBy || (isInspectionPassed ? user.name : 'Pending Inspector'),

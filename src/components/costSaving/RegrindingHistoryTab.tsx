@@ -343,7 +343,7 @@ export const RegrindingHistoryTab: React.FC<RegrindingHistoryTabProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-3 text-right text-white">
-                      ฿{tx.totalRepairCost.toLocaleString()}
+                      {tx.qualityResult === 'SCRAP' ? '฿0' : `฿${tx.totalRepairCost.toLocaleString()}`}
                     </td>
                     <td className="py-3 px-3 text-right text-cyan-300 font-bold">
                       ฿{tx.cumulativeRepairCost.toLocaleString()}
@@ -367,8 +367,8 @@ export const RegrindingHistoryTab: React.FC<RegrindingHistoryTabProps> = ({
                         </span>
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-right font-bold text-[#00FF7F]">
-                      ฿{tx.netSaving.toLocaleString()}
+                    <td className={`py-3 px-3 text-right font-bold ${tx.qualityResult === 'SCRAP' ? 'text-rose-400' : 'text-[#00FF7F]'}`}>
+                      {tx.qualityResult === 'SCRAP' ? '฿0 (คัดทิ้ง)' : `฿${tx.netSaving.toLocaleString()}`}
                     </td>
                     <td className="py-3 px-3 text-center">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/5 text-slate-200 border border-white/10">

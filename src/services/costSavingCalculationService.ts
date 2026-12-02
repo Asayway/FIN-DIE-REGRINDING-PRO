@@ -76,10 +76,95 @@ export interface CalculationOutput {
   doubleCountingPreventedNote?: string;
 }
 
+export type ScrapClassification = 'NORMAL_EOL' | 'PREMATURE_SCRAP';
+
+export interface ScrapCostValuationInput {
+  unitNewPriceThb: number;
+  unitNewPriceUsd?: number;
+  quantity: number;
+  nominalLengthMm: number;
+  minAllowedLengthMm: number;
+  previousLengthMm: number;
+  regrindCountBefore: number;
+  maxRegrindAllowed: number;
+  isNonRegrindable?: boolean;
+  defectReason?: string;
+}
+
+export interface ScrapCostValuationResult {
+  isScrap: true;
+  replacementCostThb: number;
+  replacementCostUsd: number;
+  utilizedValueThb: number;
+  prematureScrapLossThb: number;
+  remainingLifePctBeforeScrap: number;
+  scrapClassification: ScrapClassification;
+  regrindCostThb: 0;
+  netSavingThb: 0;
+  savingPct: 0;
+}
+
 /**
  * Core mathematical engine for Fin Die Cost Saving & Regrinding Management
  */
 export class CostSavingCalculationService {
+  /**
+   * ISO / MRO Global Standard Scrap & Replacement Valuation Engine:
+   * - Scrapped or non-regrindable tooling NEVER yields Regrind Net Saving (always ฿0 / 0%).
+   * - Separates Replacement Procurement Cost (New Price × Qty) from Premature Scrap Loss
+   *   based on unused tool life remaining prior to the scrap event.
+   */
+  public static evaluateScrapCostValuation(input: ScrapCostValuationInput): ScrapCostValuationResult {
+    const qty = Math.max(1, input.quantity || 1);
+    const unitPrice = Math.max(0, input.unitNewPriceThb || 0);
+    const unitPriceUsd = Math.max(0, input.unitNewPriceUsd || 0);
+    const replacementCostThb = Number((unitPrice * qty).toFixed(2));
+    const replacementCostUsd = Number((unitPriceUsd * qty).toFixed(2));
+
+    let remainingLifeRatio = 0;
+
+    if (input.isNonRegrindable) {
+      // Single-use / disposable tooling: normal wear or tolerance exhaustion = 0% premature loss;
+      // sudden fracture/cracking before intended use = premature scrap loss.
+      if (input.defectReason === 'BROKEN' || input.defectReason === 'CRACKED') {
+        remainingLifeRatio = 1;
+      } else {
+        remainingLifeRatio = 0;
+      }
+    } else {
+      const totalAllowance = Math.max(0, (input.nominalLengthMm || 0) - (input.minAllowedLengthMm || 0));
+      const maxCycles = Math.max(0, input.maxRegrindAllowed || 0);
+      const cyclesBefore = Math.max(0, input.regrindCountBefore || 0);
+
+      if (maxCycles > 0 && cyclesBefore >= maxCycles) {
+        remainingLifeRatio = 0;
+      } else if (totalAllowance > 0.01 && (input.previousLengthMm || 0) > 0) {
+        const remainingBefore = Math.max(0, (input.previousLengthMm || 0) - (input.minAllowedLengthMm || 0));
+        remainingLifeRatio = Math.min(1, Math.max(0, remainingBefore / totalAllowance));
+      } else if (maxCycles > 0) {
+        remainingLifeRatio = Math.min(1, Math.max(0, (maxCycles - cyclesBefore) / maxCycles));
+      }
+    }
+
+    const isNormalEol = remainingLifeRatio <= 0.005;
+    const scrapClassification: ScrapClassification = isNormalEol ? 'NORMAL_EOL' : 'PREMATURE_SCRAP';
+    const remainingLifePctBeforeScrap = isNormalEol ? 0 : Number((remainingLifeRatio * 100).toFixed(1));
+    const prematureScrapLossThb = isNormalEol ? 0 : Number((replacementCostThb * remainingLifeRatio).toFixed(2));
+    const utilizedValueThb = Number(Math.max(0, replacementCostThb - prematureScrapLossThb).toFixed(2));
+
+    return {
+      isScrap: true,
+      replacementCostThb,
+      replacementCostUsd,
+      utilizedValueThb,
+      prematureScrapLossThb,
+      remainingLifePctBeforeScrap,
+      scrapClassification,
+      regrindCostThb: 0,
+      netSavingThb: 0,
+      savingPct: 0
+    };
+  }
   /**
    * Rule 1: Direct Repair Cost = Machine Cost + Labor Cost (if not included) + Consumables + External Repair + Freight + QC + Other
    * Direct Repair Cost before downtime & quality scrap loss
@@ -259,14 +344,19 @@ export class CostSavingCalculationService {
     const costVarianceThb = Number((totalRepairCost - estTotal).toFixed(2));
     const costVariancePercentage = estTotal > 0 ? Number((((totalRepairCost - estTotal) / estTotal) * 100).toFixed(2)) : 0;
 
+    const isScrapOrUnrepairable =
+      input.qualityResult === 'SCRAP' ||
+      Boolean(input.disposeAfterOneUse) ||
+      (typeof input.minAllowedLengthMm === 'number' &&
+        input.minAllowedLengthMm > 0 &&
+        typeof input.remainingLengthMm === 'number' &&
+        input.remainingLengthMm < input.minAllowedLengthMm - 1e-4) ||
+      (input.maxRegrindCount > 0 && input.regrindingNo > input.maxRegrindCount);
+
     // Equivalent new purchase cost
     const newPurchaseEquivalentCost = input.newPurchasePrice;
 
-    const grossSaving = this.calculateGrossSaving(newPurchaseEquivalentCost, totalRepairCost);
-    const netSaving = this.calculateNetSaving(newPurchaseEquivalentCost, totalRepairCost);
-    const savingPercentage = this.calculateSavingPercentage(netSaving, newPurchaseEquivalentCost);
-
-    // Cost per shot
+    // Cost per shot baseline
     const effectiveNewLife = (input.actualNewToolLife && input.actualNewToolLife > 0) 
       ? input.actualNewToolLife 
       : input.expectedNewToolLife;
@@ -277,6 +367,38 @@ export class CostSavingCalculationService {
       : input.expectedLifeAfterRepair;
 
     const newToolCostPerShot = this.calculateCostPerShot(input.newPurchasePrice, effectiveNewLife);
+
+    if (isScrapOrUnrepairable) {
+      const fairTargetShots = effectiveNewLife > 0 ? effectiveNewLife : 15_000_000;
+      return {
+        machineCost: 0,
+        laborCost: 0,
+        directRepairCost: 0,
+        totalRepairCost: 0,
+        estimatedTotalRepairCost: 0,
+        costVarianceThb: 0,
+        costVariancePercentage: 0,
+        newPurchaseEquivalentCost,
+        grossSaving: 0,
+        netSaving: 0,
+        savingPercentage: 0,
+        newToolCostPerShot,
+        regrindingCostPerShot: 0,
+        costPerShotIsEstimated: !hasActualRegrindLife,
+        effectiveLifeUsed: 0,
+        fairTargetShots,
+        fairNewToolCost: newPurchaseEquivalentCost,
+        fairRegrindEquivalentCost: 0,
+        fairNormalizedSaving: 0,
+        fairAssumptions: 'รายการคัดทิ้ง / เกินสเปค Min (SCRAP): ไม่คำนวณค่าซ่อมเจียรและตั้งยอดประหยัดสุทธิเป็น ฿0 (เบิกเปลี่ยนใหม่)',
+        doubleCountingPreventedNote: doubleCountingNote
+      };
+    }
+
+    const grossSaving = this.calculateGrossSaving(newPurchaseEquivalentCost, totalRepairCost);
+    const netSaving = this.calculateNetSaving(newPurchaseEquivalentCost, totalRepairCost);
+    const savingPercentage = this.calculateSavingPercentage(netSaving, newPurchaseEquivalentCost);
+
     const regrindingCostPerShot = this.calculateCostPerShot(totalRepairCost, effectiveRegrindLife);
 
     // Fair comparison
@@ -801,6 +923,49 @@ export class CostSavingCalculationService {
    * Step 5: Grand Total True Cost, Unit Cost per Piece, and Cost Saving Comparison
    */
   public static calculateTrueJobCostStepByStep(input: TrueJobCostSimulationInput): TrueJobCostSimulationResult {
+    const qty = Math.max(1, input.quantityPieces || 1);
+    const unitNewPrice = Math.max(0, input.newPurchasePricePerPiece || 0);
+    const step5TotalNewToolEquivalentCost = Number((qty * unitNewPrice).toFixed(2));
+
+    // SCRAP / Non-regrindable safeguard: Do NOT compute regrind repair cost or false Net Saving!
+    if (input.isScrapOrNonRegrindable) {
+      return {
+        depreciationPerHour: 0,
+        electricityPerHour: 0,
+        totalMachineRatePerHour: 0,
+        step1MachineDepreciationCost: 0,
+        step1ElectricityCost: 0,
+        step1MaintenanceCost: 0,
+        step1TotalMachineAndPower: 0,
+
+        skillAllowancePerHour: 0,
+        effectiveBaseRatePerHour: 0,
+        otMultiplier: 1,
+        effectiveOtRatePerHour: 0,
+        step2SetupLaborCost: 0,
+        step2DirectLaborCost: 0,
+        step2TotalLaborCost: 0,
+        laborDoubleCountingPrevented: !!input.includesLaborInMachineRate,
+
+        step3WheelWearCost: 0,
+        step3DressingToolCost: 0,
+        step3SundriesCost: 0,
+        step3CoolantCost: 0,
+        step3TotalConsumables: 0,
+
+        step4QcCost: 0,
+        step4OverheadCost: 0,
+        step4TotalQcAndOverhead: 0,
+
+        step5GrandTotalJobCost: 0,
+        step5CostPerPiece: 0,
+        step5TotalNewToolEquivalentCost,
+        step5NetCostSaving: 0,
+        step5SavingPercentage: 0,
+        isScrapOrNonRegrindable: true
+      };
+    }
+
     // --- STEP 1: Machine & Electricity ---
     const assetVal = Math.max(0, input.machineAssetValueThb || 0);
     const lifeHours = Math.max(1, input.usefulLifeHours || 20000);
@@ -876,11 +1041,8 @@ export class CostSavingCalculationService {
 
     // --- STEP 5: Grand Total & Per-Piece Economics ---
     const step5GrandTotalJobCost = Number((step1TotalMachineAndPower + step2TotalLaborCost + step3TotalConsumables + step4TotalQcAndOverhead).toFixed(2));
-    const qty = Math.max(1, input.quantityPieces || 1);
     const step5CostPerPiece = Number((step5GrandTotalJobCost / qty).toFixed(2));
 
-    const unitNewPrice = Math.max(0, input.newPurchasePricePerPiece || 0);
-    const step5TotalNewToolEquivalentCost = Number((qty * unitNewPrice).toFixed(2));
     const step5NetCostSaving = Number((step5TotalNewToolEquivalentCost - step5GrandTotalJobCost).toFixed(2));
     const step5SavingPercentage = step5TotalNewToolEquivalentCost > 0
       ? Number(((step5NetCostSaving / step5TotalNewToolEquivalentCost) * 100).toFixed(2))

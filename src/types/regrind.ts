@@ -192,6 +192,10 @@ export interface RegrindWorkTicket {
   totalTrueCost?: number;
   netSavingTHB?: number;
   netSavingPct?: number;
+  replacementCostThb?: number;
+  prematureScrapLossThb?: number;
+  scrapClassification?: 'NORMAL_EOL' | 'PREMATURE_SCRAP';
+  remainingLifePctBeforeScrap?: number;
   shotLifeMillion?: number;
   supplier?: string;
 

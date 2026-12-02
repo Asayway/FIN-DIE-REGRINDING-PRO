@@ -132,7 +132,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       expectedLifeAfterRepair: Number(formData.expectedLifeAfterRepair || 1500000),
       actualLifeAfterRepair: formData.hasActualLife ? Number(formData.actualLifeAfterRepair || 0) : undefined,
       regrindingNo: Number(formData.regrindingNo || 1),
-      maxRegrindCount: maxCycles
+      maxRegrindCount: maxCycles,
+      nominalLengthMm: selectedPart?.nominalLengthMm,
+      minAllowedLengthMm: selectedPart?.minAllowedLengthMm,
+      remainingLengthMm: formData.remainingLengthMm,
+      disposeAfterOneUse: selectedPart?.disposeAfterOneUse,
+      qualityResult: formData.qualityResult
     });
   }, [formData, selectedPart]);
 

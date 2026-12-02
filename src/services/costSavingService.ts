@@ -847,7 +847,12 @@ class CostSavingService {
         expectedLifeAfterRepair: expectedLife,
         actualLifeAfterRepair: txInput.actualLifeAfterRepair,
         regrindingNo: txInput.regrindingNo || 1,
-        maxRegrindCount
+        maxRegrindCount,
+        nominalLengthMm: partMaster?.nominalLengthMm,
+        minAllowedLengthMm: partMaster?.minAllowedLengthMm,
+        remainingLengthMm: txInput.remainingLengthMm,
+        disposeAfterOneUse: partMaster?.disposeAfterOneUse,
+        qualityResult: txInput.qualityResult
       });
 
       const now = new Date().toISOString();

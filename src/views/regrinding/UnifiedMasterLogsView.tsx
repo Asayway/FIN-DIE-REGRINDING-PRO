@@ -266,12 +266,15 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             exchangeRate: storageService.getUsdExchangeRate()
           })
         : undefined;
-      const newPrice = rec.newPartPriceThb !== undefined
+      const isScrapRow = resolveUnifiedStatusKey(rec) === 'SCRAP';
+      const newPrice = rec.replacementCostThb !== undefined
+        ? rec.replacementCostThb
+        : rec.newPartPriceThb !== undefined
         ? rec.newPartPriceThb
         : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
-      const repairCost = (rec.cost || 0) + (rec.sparePartsCost || 0);
-      const netSaving = newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0;
-      const savingPercent = newPrice > 0 ? ((netSaving / newPrice) * 100).toFixed(1) + '%' : '0%';
+      const repairCost = isScrapRow ? 0 : (rec.cost || 0) + (rec.sparePartsCost || 0);
+      const netSaving = isScrapRow ? 0 : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
+      const savingPercent = isScrapRow ? '0% (SCRAP)' : (newPrice > 0 ? ((netSaving / newPrice) * 100).toFixed(1) + '%' : '0%');
 
       const row = [
         idx + 1,
@@ -590,24 +593,37 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                           : rec.defectReason))
                     : (isEnglish ? 'NORMAL WEAR' : 'NORMAL WEAR (สึกหรอปกติ)');
 
-                  const laborMinutes = rec.laborTimeMinutes !== undefined
+                  const statusKey = resolveUnifiedStatusKey(rec);
+                  const isScrapRow = statusKey === 'SCRAP';
+
+                  const laborMinutes = isScrapRow
+                    ? 0
+                    : rec.laborTimeMinutes !== undefined
                     ? rec.laborTimeMinutes
                     : Math.round((rec.laborHours !== undefined ? rec.laborHours : 1) * 60);
 
-                  const laborCost = rec.laborCostThb !== undefined
+                  const laborCost = isScrapRow
+                    ? 0
+                    : rec.laborCostThb !== undefined
                     ? rec.laborCostThb
                     : Math.round((laborMinutes / 60) * 180);
 
-                  const newPrice = rec.newPartPriceThb !== undefined
+                  const newPrice = rec.replacementCostThb !== undefined
+                    ? rec.replacementCostThb
+                    : rec.newPartPriceThb !== undefined
                     ? rec.newPartPriceThb
                     : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
 
-                  const spareCost = rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0;
-                  const netSaving = rec.netSavingThb !== undefined
+                  const spareCost = isScrapRow ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
+                  const netSaving = isScrapRow
+                    ? 0
+                    : rec.netSavingThb !== undefined
                     ? rec.netSavingThb
                     : (newPrice > 0 ? Math.max(0, newPrice - (laborCost + spareCost)) : 0);
 
-                  const savingPct = rec.savingPercent !== undefined
+                  const savingPct = isScrapRow
+                    ? (isEnglish ? '0% (Scrap)' : '0% (คัดทิ้ง)')
+                    : rec.savingPercent !== undefined
                     ? (typeof rec.savingPercent === 'number' ? `${rec.savingPercent.toFixed(1)}%` : rec.savingPercent)
                     : (newPrice > 0 ? `${((netSaving / newPrice) * 100).toFixed(1)}%` : '0%');
 
@@ -652,7 +668,6 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                     {/* 4.1. Grind Finished Date */}
                     <td className="px-2 py-2 whitespace-nowrap">
                       {(() => {
-                        const statusKey = resolveUnifiedStatusKey(rec);
                         const isFinished = statusKey === 'READY' || statusKey === 'COMPLETED' || statusKey === 'SCRAP';
                         return isFinished && rec.completedDate ? (
                           <span className="text-emerald-300 font-bold flex items-center gap-1">
@@ -719,27 +734,33 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                     </td>
 
                     {/* 15. Labor Time (Minutes strictly) */}
-                    <td className="px-2 py-2 text-center font-bold text-sky-300 whitespace-nowrap">
+                    <td className={`px-2 py-2 text-center font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-slate-500' : 'text-sky-300'}`}>
                       {laborMinutes}
                     </td>
 
                     {/* 16. Labor Cost THB */}
-                    <td className="px-2 py-2 text-right font-bold text-amber-300 whitespace-nowrap">
+                    <td className={`px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-slate-500' : 'text-amber-300'}`}>
                       ฿{laborCost.toLocaleString()}
                     </td>
 
                     {/* 17. New Part Price THB */}
-                    <td className="px-2 py-2 text-right font-bold text-slate-200 whitespace-nowrap">
+                    <td className={`px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-rose-300' : 'text-slate-200'}`}>
                       ฿{newPrice.toLocaleString()}
                     </td>
 
                     {/* 18. Net Saving THB */}
-                    <td className="px-2 py-2 text-right font-bold text-emerald-400 whitespace-nowrap">
-                      ฿{netSaving.toLocaleString()}
+                    <td className={`px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      {isScrapRow ? (
+                        <span title={isEnglish ? 'Non-regrindable / Replacement required' : 'ซ่อมไม่ได้ / ต้องเบิกซื้อใหม่ทดแทน'}>
+                          ฿0
+                        </span>
+                      ) : (
+                        `฿${netSaving.toLocaleString()}`
+                      )}
                     </td>
 
                     {/* 19. Saving % */}
-                    <td className="px-2 py-2 text-center font-bold text-cyan-300 whitespace-nowrap">
+                    <td className={`px-2 py-2 text-center font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-rose-400 text-[10px]' : 'text-cyan-300'}`}>
                       {savingPct}
                     </td>
 

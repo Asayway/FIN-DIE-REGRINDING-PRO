@@ -16,6 +16,7 @@ import { storageService } from './storageService';
 import { ProductionLineId } from '../types';
 import { safeStorage } from './safeStorage';
 import { resolveCanonicalPartSpecs } from '../utils/partMasterUtils';
+import { CostSavingCalculationService } from './costSavingCalculationService';
 
 const STORAGE_KEYS = {
   QUEUE: 'fin_die_regrind_queue_v3',
@@ -545,19 +546,40 @@ class RegrindService {
           exchangeRate
         })
       : undefined;
+    const isTicketScrap = Boolean(ticket.status === 'SCRAP' || ticket.status === 'CANCELLED' || ticket.isScrapped);
     const calcNewPrice = ticket.newPartPricePerUnit !== undefined
       ? ticket.newPartPricePerUnit
       : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
-    const calcLaborMinutes = Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
-    const calcLaborCost = Math.round((calcLaborMinutes / 60) * 180);
-    const calcSpareCost = ticket.sparePartsCost || 0;
-    const calcTotalCost = ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost);
     const qty = Math.max(1, ticket.quantity || 1);
     const calcTotalNewPrice = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((calcNewPrice * qty).toFixed(2));
-    const calcNetSaving = ticket.netSavingTHB !== undefined
-      ? ticket.netSavingTHB
-      : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0);
-    const calcSavingPercent = calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%';
+
+    const scrapVal = isTicketScrap
+      ? CostSavingCalculationService.evaluateScrapCostValuation({
+          unitNewPriceThb: calcNewPrice,
+          unitNewPriceUsd: ticket.newPartPriceUsd ?? canonicalPm?.purchasePriceUsd ?? 0,
+          quantity: qty,
+          nominalLengthMm: ticket.nominalLengthMm ?? canonicalPm?.nominalLengthMm ?? 0,
+          minAllowedLengthMm: ticket.minAllowedLengthMm ?? canonicalPm?.minAllowedLengthMm ?? 0,
+          previousLengthMm: ticket.previousLengthMm ?? 0,
+          regrindCountBefore: ticket.regrindCountBefore ?? 0,
+          maxRegrindAllowed: ticket.maxRegrindAllowed ?? canonicalPm?.maxRegrindCount ?? 0,
+          isNonRegrindable: canonicalPm ? (!canonicalPm.regrindAllowed || canonicalPm.disposeAfterOneUse) : false,
+          defectReason: ticket.defectReason
+        })
+      : null;
+
+    const calcLaborMinutes = isTicketScrap ? 0 : Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
+    const calcLaborCost = isTicketScrap ? 0 : Math.round((calcLaborMinutes / 60) * 180);
+    const calcSpareCost = isTicketScrap ? 0 : (ticket.sparePartsCost || 0);
+    const calcTotalCost = isTicketScrap ? 0 : (ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost));
+    const calcNetSaving = isTicketScrap
+      ? 0
+      : (ticket.netSavingTHB !== undefined
+          ? ticket.netSavingTHB
+          : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0));
+    const calcSavingPercent = isTicketScrap
+      ? '0%'
+      : (calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%');
 
     let mappedStatus: any = 'WAITING REGRIND';
     let inspectionRes: 'PASSED' | 'FAILED' | 'PENDING' | 'REWORK_REQUIRED' = 'PENDING';
@@ -630,6 +652,7 @@ class RegrindService {
       regrindCountAfter: ticket.regrindCountAfter ?? 1,
       regrindCycleCount: ticket.regrindCountAfter ?? 1,
       remainingRegrindCount: (() => {
+        if (isTicketScrap) return 0;
         const maxCyc = ticket.maxRegrindAllowed ?? 4;
         const cycAfter = ticket.regrindCountAfter ?? 1;
         const cycRem = Math.max(0, maxCyc - cycAfter);
@@ -656,17 +679,21 @@ class RegrindService {
       timestamp: ticket.updatedAt || ticket.createdAt || new Date().toISOString(),
       defectReason: ticket.defectReason || 'NORMAL_WEAR',
       laborTimeMinutes: calcLaborMinutes,
-      laborHours: ticket.laborHours ?? 1,
+      laborHours: isTicketScrap ? 0 : (ticket.laborHours ?? 1),
       laborCostThb: calcLaborCost,
       newPartPriceThb: calcNewPrice,
       newPartPriceTotal: calcTotalNewPrice,
       totalTrueCost: calcTotalCost,
       sparePartsCost: calcSpareCost,
-      sparePartsUsed: ticket.sparePartsUsed || '',
+      sparePartsUsed: isTicketScrap ? '' : (ticket.sparePartsUsed || ''),
       netSavingThb: calcNetSaving,
       netSavingTHB: calcNetSaving,
-      netSavingPct: calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0,
+      netSavingPct: isTicketScrap ? 0 : (calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0),
       savingPercent: calcSavingPercent,
+      replacementCostThb: ticket.replacementCostThb ?? scrapVal?.replacementCostThb,
+      prematureScrapLossThb: ticket.prematureScrapLossThb ?? scrapVal?.prematureScrapLossThb,
+      scrapClassification: ticket.scrapClassification ?? scrapVal?.scrapClassification,
+      remainingLifePctBeforeScrap: ticket.remainingLifePctBeforeScrap ?? scrapVal?.remainingLifePctBeforeScrap,
       surfaceRoughnessRa: ticket.surfaceRoughnessRa || 0.12,
       hardnessHrc: ticket.hardnessHrc || 62.0,
       inspectionResult: inspectionRes,
@@ -675,7 +702,7 @@ class RegrindService {
       remarks: ticket.remarks || ticket.defectNotes,
       isEmergency: Boolean(ticket.isEmergency || ticket.urgency === 'EMERGENCY'),
       urgency: ticket.urgency || (ticket.isEmergency ? 'EMERGENCY' : 'NORMAL'),
-      isScrapped: Boolean(ticket.isScrapped || ticket.status === 'SCRAP' || ticket.status === 'CANCELLED'),
+      isScrapped: isTicketScrap,
       status: mappedStatus
     };
   }
@@ -822,7 +849,10 @@ class RegrindService {
             a.quantity !== b.quantity ||
             a.currentLength !== b.currentLength ||
             a.performedBy !== b.performedBy ||
-            a.note !== b.note
+            a.note !== b.note ||
+            a.totalTrueCost !== b.totalTrueCost ||
+            a.netSavingTHB !== b.netSavingTHB ||
+            a.replacementCostThb !== b.replacementCostThb
           ) {
             hasChanges = true;
             break;
@@ -1511,6 +1541,22 @@ class RegrindService {
     if (idx === -1) return { success: false, message: 'Ticket not found', prNumber: '' };
 
     const ticket = tickets[idx];
+    const master = this.findMasterByPartName(ticket.partCode || '') || this.findMasterByPartName(ticket.partName || '');
+    const qty = Math.max(1, ticket.quantity || 1);
+    const unitPriceThb = ticket.newPartPricePerUnit ?? master?.unitPriceThb ?? 0;
+    const scrapVal = CostSavingCalculationService.evaluateScrapCostValuation({
+      unitNewPriceThb: unitPriceThb,
+      unitNewPriceUsd: ticket.newPartPriceUsd ?? 0,
+      quantity: qty,
+      nominalLengthMm: ticket.nominalLengthMm ?? master?.nominalLengthMm ?? 0,
+      minAllowedLengthMm: ticket.minAllowedLengthMm ?? master?.minAllowedLengthMm ?? 0,
+      previousLengthMm: ticket.previousLengthMm ?? 0,
+      regrindCountBefore: ticket.regrindCountBefore ?? 0,
+      maxRegrindAllowed: ticket.maxRegrindAllowed ?? master?.maxRegrindCount ?? 0,
+      isNonRegrindable: master ? (!master.regrindAllowed || master.disposeAfterOneUse) : false,
+      defectReason: reasonCode
+    });
+
     ticket.status = 'SCRAP';
     ticket.isScrapped = true;
     ticket.defectReason = reasonCode;
@@ -1518,11 +1564,22 @@ class RegrindService {
     ticket.assignedTechnician = technicianName || ticket.assignedTechnician;
     ticket.completedDate = new Date().toISOString();
     ticket.updatedAt = new Date().toISOString();
+    ticket.laborHours = 0;
+    ticket.sparePartsCost = 0;
+    ticket.totalTrueCost = 0;
+    ticket.netSavingTHB = 0;
+    ticket.netSavingPct = 0;
+    ticket.newPartPricePerUnit = unitPriceThb;
+    ticket.newPartPriceTotal = scrapVal.replacementCostThb;
+    ticket.replacementCostThb = scrapVal.replacementCostThb;
+    ticket.prematureScrapLossThb = scrapVal.prematureScrapLossThb;
+    ticket.scrapClassification = scrapVal.scrapClassification;
+    ticket.remainingLifePctBeforeScrap = scrapVal.remainingLifePctBeforeScrap;
 
     const prItem = this.createPurchasingRequisition({
       partName: ticket.partName,
       partCode: ticket.partCode,
-      quantity: 10,
+      quantity: qty,
       workTicketId: ticket.id,
       lineId: ticket.lineId,
       requestedBy: technicianName,
@@ -1679,6 +1736,9 @@ class RegrindService {
     const afterLen = data.lengthAfterGrindMm ?? Number((prevLen - grindEst).toFixed(3));
     const regrindBefore = data.regrindCountBefore ?? 0;
 
+    const initialStatus = data.status || 'PENDING';
+    const isInitialScrap = Boolean(data.isScrapped || initialStatus === 'SCRAP' || initialStatus === 'CANCELLED');
+
     const newTicket: RegrindWorkTicket = {
       id: newId,
       jobCode,
@@ -1691,7 +1751,7 @@ class RegrindService {
       stageName: data.stageName || 'Tooling Room',
       positionId: data.positionId || 'SHOP-01',
       picCategory: master?.picCategory || data.picCategory || 'burring_7',
-      status: 'PENDING',
+      status: initialStatus,
       urgency: data.urgency || 'NORMAL',
       source: 'MANUAL_ENTRY',
       receivedDate: new Date().toISOString(),
@@ -1709,23 +1769,27 @@ class RegrindService {
       regrindCountBefore: regrindBefore,
       regrindCountAfter: data.regrindCountAfter ?? (regrindBefore + 1),
       maxRegrindAllowed: data.maxRegrindAllowed ?? master?.maxRegrindCount ?? 4,
-      isScrapped: false,
-      isEmergency: Boolean(data.isEmergency || data.urgency === 'EMERGENCY'),
+      isScrapped: isInitialScrap,
+      isEmergency: isInitialScrap ? false : Boolean(data.isEmergency || data.urgency === 'EMERGENCY'),
       scheduledDate: data.scheduledDate || (data.targetCompletionDate ? data.targetCompletionDate.slice(0, 10) : new Date().toISOString().slice(0, 10)),
       assignedTechnician: data.assignedTechnician || 'Thanakorn Phonpayung',
       remarks: data.remarks || 'Manual ticket created',
       targetCompletionDate: data.targetCompletionDate || (data.scheduledDate ? `${data.scheduledDate}T17:00:00.000Z` : new Date(Date.now() + 24 * 3600 * 1000).toISOString()),
       quantity: data.quantity || 1,
       isDelayed: false,
-      laborHours: data.laborHours !== undefined ? data.laborHours : 1.0,
-      sparePartsUsed: data.sparePartsUsed || '',
-      sparePartsCost: data.sparePartsCost !== undefined ? data.sparePartsCost : 0,
+      laborHours: isInitialScrap ? 0 : (data.laborHours !== undefined ? data.laborHours : 1.0),
+      sparePartsUsed: isInitialScrap ? '' : (data.sparePartsUsed || ''),
+      sparePartsCost: isInitialScrap ? 0 : (data.sparePartsCost !== undefined ? data.sparePartsCost : 0),
       newPartPricePerUnit: data.newPartPricePerUnit,
       newPartPriceTotal: data.newPartPriceTotal,
       newPartPriceUsd: data.newPartPriceUsd,
-      totalTrueCost: data.totalTrueCost,
-      netSavingTHB: data.netSavingTHB,
-      netSavingPct: data.netSavingPct,
+      totalTrueCost: isInitialScrap ? 0 : data.totalTrueCost,
+      netSavingTHB: isInitialScrap ? 0 : data.netSavingTHB,
+      netSavingPct: isInitialScrap ? 0 : data.netSavingPct,
+      replacementCostThb: data.replacementCostThb,
+      prematureScrapLossThb: data.prematureScrapLossThb,
+      scrapClassification: data.scrapClassification,
+      remainingLifePctBeforeScrap: data.remainingLifePctBeforeScrap,
       shotLifeMillion: data.shotLifeMillion,
       supplier: data.supplier,
       createdAt: new Date().toISOString(),
@@ -1733,7 +1797,7 @@ class RegrindService {
     };
 
     const activeCount = tickets.filter(t => t.status === 'PENDING' || t.status === 'IN_PROCESS' || t.status === 'PAUSED').length;
-    newTicket.queueOrder = activeCount + 1;
+    newTicket.queueOrder = isInitialScrap ? 0 : activeCount + 1;
     newTicket.sequenceInDate = tickets.filter(t => t.scheduledDate === newTicket.scheduledDate).length + 1;
 
     tickets.push(newTicket);

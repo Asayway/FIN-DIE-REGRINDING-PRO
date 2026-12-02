@@ -256,43 +256,6 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     };
   }, [isOpen, masterSyncRev, partCode, partName, lineId, standards, nominalLengthMm, minAllowedLengthMm, maxRegrindAllowed]);
 
-  // Live 5-Step True Cost & Savings Engine
-  const liveCostResult = useMemo(() => {
-    const unitPrice = selectedPartCostMaster.newPurchasePrice || 0;
-    const calcHours = laborHours > 0 ? laborHours : 1.0;
-    const calcQty = Math.max(1, quantity || 1);
-    return CostSavingCalculationService.calculateTrueJobCostStepByStep({
-      machineAssetValueThb: 2400000,
-      usefulLifeHours: 20000,
-      maintenanceReservePerHour: 35,
-      ratedPowerKw: 15.0,
-      loadFactorPercent: 75,
-      electricityPricePerKwh: 4.50,
-      machineRunningHours: calcHours,
-
-      baseLaborRatePerHour: 85,
-      skillGrade: 'GRADE_A', // Senior (+50 THB/hr)
-      overtimeCondition: isEmergency ? 'OT_1_5X' : 'NORMAL',
-      setupLaborHours: calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35,
-      directLaborHours: Number(
-        Math.max(0, calcHours - (calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35)).toFixed(2)
-      ),
-      includesLaborInMachineRate: false,
-
-      wheelWearCostPerJob: 25,
-      dressingToolWearCost: 10,
-      consumableSundriesCost: 12.39,
-      coolantCostPerJob: 10,
-
-      qcInspectionHours: 0.25,
-      qcHourlyRate: 120,
-      shopfloorOverheadFixedThb: 50,
-
-      quantityPieces: calcQty,
-      newPurchasePricePerPiece: unitPrice
-    });
-  }, [laborHours, quantity, selectedPartCostMaster, isEmergency]);
-
   const getDieCodeForLine = (lId: string): string => {
     if (!lId) return '';
     try {
@@ -629,6 +592,24 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
   const nextCycle = regrindCountBefore + 1;
   const isUnderMinLength = isPartSelected && Number(resultLengthMm.toFixed(3)) < Number(minAllowedLengthMm.toFixed(3)) - 1e-4;
   const isOverMaxCycle = isPartSelected && nextCycle > maxRegrindAllowed;
+  const isEngineeringScrap = isPartSelected && (isUnderMinLength || isOverMaxCycle || isNonRegrindablePart);
+  const isScrapCostMode = isPartSelected && (isEngineeringScrap || executionMode === 'SCRAP_NOW');
+
+  // Recompute requiredChecks cleanly so scrap jobs do not demand grinding labor hours or depth
+  const effectiveRequiredChecks = [
+    isDateFilled,
+    isLineFilled,
+    isQtyFilled,
+    isPartSelected,
+    isDefectReasonFilled,
+    isBeforeGrindFilled || isScrapCostMode,
+    isGrindDepthFilled || isNonRegrindablePart || isScrapCostMode,
+    isLaborFilled || isScrapCostMode,
+    isTechFilled
+  ];
+  const effectiveFilledRequiredCount = effectiveRequiredChecks.filter(Boolean).length;
+  const effectiveTotalRequiredCount = effectiveRequiredChecks.length;
+
   const cycleRemaining = Math.max(0, maxRegrindAllowed - nextCycle);
   const effectiveStepForRemaining = Math.max(0.01, grindDepthMm > 0 ? grindDepthMm : (stdGrindMin || 0.1));
   const dimRemaining = !isPartSelected || isUnderMinLength
@@ -643,10 +624,79 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     ? 0
     : Math.min(100, Math.max(0, (remainingWearMm / totalWearRangeMm) * 100));
 
+  // Live 5-Step True Cost & Savings Engine (automatically zeroes out repair & saving in SCRAP mode)
+  const liveCostResult = useMemo(() => {
+    const unitPrice = selectedPartCostMaster.newPurchasePrice || 0;
+    const calcHours = laborHours > 0 ? laborHours : 1.0;
+    const calcQty = Math.max(1, quantity || 1);
+    return CostSavingCalculationService.calculateTrueJobCostStepByStep({
+      machineAssetValueThb: 2400000,
+      usefulLifeHours: 20000,
+      maintenanceReservePerHour: 35,
+      ratedPowerKw: 15.0,
+      loadFactorPercent: 75,
+      electricityPricePerKwh: 4.50,
+      machineRunningHours: calcHours,
+
+      baseLaborRatePerHour: 85,
+      skillGrade: 'GRADE_A', // Senior (+50 THB/hr)
+      overtimeCondition: isEmergency ? 'OT_1_5X' : 'NORMAL',
+      setupLaborHours: calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35,
+      directLaborHours: Number(
+        Math.max(0, calcHours - (calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35)).toFixed(2)
+      ),
+      includesLaborInMachineRate: false,
+
+      wheelWearCostPerJob: 25,
+      dressingToolWearCost: 10,
+      consumableSundriesCost: 12.39,
+      coolantCostPerJob: 10,
+
+      qcInspectionHours: 0.25,
+      qcHourlyRate: 120,
+      shopfloorOverheadFixedThb: 50,
+
+      quantityPieces: calcQty,
+      newPurchasePricePerPiece: unitPrice,
+      isScrapOrNonRegrindable: isScrapCostMode
+    });
+  }, [laborHours, quantity, selectedPartCostMaster, isEmergency, isScrapCostMode]);
+
+  // ISO / MRO Global Standard Scrap & Replacement Valuation
+  const scrapValuation = useMemo(() => {
+    return CostSavingCalculationService.evaluateScrapCostValuation({
+      unitNewPriceThb: selectedPartCostMaster.newPurchasePrice || 0,
+      unitNewPriceUsd: selectedPartCostMaster.purchasePriceUsd || 0,
+      quantity: Math.max(1, quantity || 1),
+      nominalLengthMm,
+      minAllowedLengthMm,
+      previousLengthMm,
+      regrindCountBefore,
+      maxRegrindAllowed,
+      isNonRegrindable: isNonRegrindablePart,
+      defectReason: defectReason || undefined
+    });
+  }, [
+    selectedPartCostMaster,
+    quantity,
+    nominalLengthMm,
+    minAllowedLengthMm,
+    previousLengthMm,
+    regrindCountBefore,
+    maxRegrindAllowed,
+    isNonRegrindablePart,
+    defectReason
+  ]);
+
   const executeSubmit = (targetMode?: 'QUEUE_TICKET' | 'START_NOW' | 'SCRAP_NOW' | boolean) => {
     const mode = typeof targetMode === 'string' ? targetMode : (targetMode === true ? 'START_NOW' : executionMode);
     const isStartImmediate = mode === 'START_NOW';
     const isScrapIntent = mode === 'SCRAP_NOW';
+
+    // Auto-Scrap Rule: If calculated dimension is below min spec, cycles exceed max allowed, or part is non-regrindable,
+    // the system designates this as SCRAP and bypasses grinding/QC.
+    const isAutoScrapTriggered = isUnderMinLength || isOverMaxCycle || isNonRegrindablePart;
+    const isScrap = isScrapIntent || isAutoScrapTriggered;
 
     // Validate all required fields cleanly without window.alert
     const missing: string[] = [];
@@ -659,11 +709,11 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     if (!isQtyFilled) missing.push(isEnglish ? 'Quantity (Pcs)' : 'จำนวนชิ้นงานที่ซ่อม');
     if (!isPartSelected) missing.push(isEnglish ? 'Tooling Part Name' : 'ชื่อรายการชิ้นงาน');
     if (!isDefectReasonFilled) missing.push(isEnglish ? 'Defect Reason' : 'สาเหตุการส่งเจียร');
-    if (!isBeforeGrindFilled && !isScrapIntent) missing.push(isEnglish ? '2. Before Grind (mm)' : '2. ก่อนเจียร (mm)');
-    if (!isScrapIntent && !isNonRegrindablePart && grindDepthMm <= 0) {
+    if (!isBeforeGrindFilled && !isScrap) missing.push(isEnglish ? '2. Before Grind (mm)' : '2. ก่อนเจียร (mm)');
+    if (!isScrap && grindDepthMm <= 0) {
       missing.push(isEnglish ? '3. Grind Depth (mm)' : '3. ระยะที่จะเจียรลง (mm)');
     }
-    if (!isScrapIntent && laborHours <= 0) {
+    if (!isScrap && laborHours <= 0) {
       missing.push(isEnglish ? 'Labor / Repair Time' : 'เวลาในการซ่อม');
     }
     if (!isTechFilled) missing.push(isEnglish ? 'Assigned Technician' : 'ช่างผู้รับผิดชอบ');
@@ -677,19 +727,18 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     const resolvedLineId = lineId as ProductionLineId;
     const resolvedQty = Math.max(1, quantity);
     const resolvedDefectReason: DefectReasonCode = defectReason || 'NORMAL_WEAR';
-    const resolvedLaborHours = laborHours > 0 ? laborHours : 0.5;
-
-    // Auto-Scrap Rule: If calculated dimension is below min spec or cycles exceed max allowed,
-    // the system automatically designates this as SCRAP and bypasses QC inspection.
-    const isAutoScrapTriggered = isUnderMinLength || isOverMaxCycle;
-    const isScrap = isScrapIntent || isAutoScrapTriggered;
+    const resolvedLaborHours = isScrap ? 0 : (laborHours > 0 ? laborHours : 0.5);
 
     let cleanRemarks = remarks;
-    if (isStartImmediate && typeof cleanRemarks === 'string' && (cleanRemarks.includes('ยกเลิก / คัดทิ้ง') || cleanRemarks.includes('Cancelled / Scrapped'))) {
+    if (!isScrap && isStartImmediate && typeof cleanRemarks === 'string' && (cleanRemarks.includes('ยกเลิก / คัดทิ้ง') || cleanRemarks.includes('Cancelled / Scrapped'))) {
       cleanRemarks = cleanRemarks.replace(/(?:ยกเลิก\s*\/\s*คัดทิ้ง|Cancelled\s*\/\s*Scrapped).*?(?:\||$)/g, '').trim();
     }
 
-    const scrapReasonCalculated = isUnderMinLength
+    const scrapReasonCalculated = isNonRegrindablePart
+      ? (isEnglish
+          ? `Cancelled / Scrapped: Non-regrindable part (${currentPartSpec?.disposeAfterOneUse ? 'Dispose after 1 use' : 'No Regrind'})`
+          : `ยกเลิก / คัดทิ้ง: ชิ้นส่วนห้ามเจียรซ้ำ (${currentPartSpec?.disposeAfterOneUse ? 'ใช้ครั้งเดียวทิ้ง' : 'ไม่เจียรซ้ำ'})`)
+      : isUnderMinLength
       ? (isEnglish
           ? `Cancelled / Scrapped (Scrap Limit): After-grind length (${resultLengthMm.toFixed(2)} mm) below Min Spec (${minAllowedLengthMm.toFixed(2)} mm)`
           : `ยกเลิก / คัดทิ้ง (ครบลิมิตเจียร): ความยาวหลังเจียร (${resultLengthMm.toFixed(2)} mm) ต่ำกว่าสเปค Min (${minAllowedLengthMm.toFixed(2)} mm)`)
@@ -709,9 +758,13 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     const unitNewPrice = selectedPartCostMaster.newPurchasePrice || 0;
     const unitPriceUsd = selectedPartCostMaster.purchasePriceUsd || 0;
     const totalNewPrice = unitNewPrice > 0 ? Number((unitNewPrice * resolvedQty).toFixed(2)) : 0;
-    const totalTrueCost = liveCostResult.step5GrandTotalJobCost;
-    const netSaving = totalNewPrice > 0 ? Math.max(0, Number((totalNewPrice - totalTrueCost).toFixed(2))) : 0;
-    const netSavingPct = totalNewPrice > 0 ? Number(((netSaving / totalNewPrice) * 100).toFixed(2)) : 0;
+    const totalTrueCost = isScrap ? 0 : liveCostResult.step5GrandTotalJobCost;
+    const netSaving = isScrap
+      ? 0
+      : (totalNewPrice > 0 ? Math.max(0, Number((totalNewPrice - totalTrueCost).toFixed(2))) : 0);
+    const netSavingPct = isScrap
+      ? 0
+      : (totalNewPrice > 0 ? Number(((netSaving / totalNewPrice) * 100).toFixed(2)) : 0);
 
     // Case 1: Editing Existing Queue Ticket
     if (existingTicket) {
@@ -740,14 +793,18 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         defectNotes: effectiveRemarks,
         remarks: effectiveRemarks,
         laborHours: resolvedLaborHours,
-        sparePartsUsed,
-        sparePartsCost,
+        sparePartsUsed: isScrap ? '' : sparePartsUsed,
+        sparePartsCost: isScrap ? 0 : sparePartsCost,
         newPartPricePerUnit: unitNewPrice,
         newPartPriceTotal: totalNewPrice,
         newPartPriceUsd: unitPriceUsd,
         totalTrueCost,
         netSavingTHB: netSaving,
         netSavingPct,
+        replacementCostThb: isScrap ? scrapValuation.replacementCostThb : undefined,
+        prematureScrapLossThb: isScrap ? scrapValuation.prematureScrapLossThb : undefined,
+        scrapClassification: isScrap ? scrapValuation.scrapClassification : undefined,
+        remainingLifePctBeforeScrap: isScrap ? scrapValuation.remainingLifePctBeforeScrap : undefined,
         shotLifeMillion: selectedPartCostMaster.shotLifeMillion,
         supplier: selectedPartCostMaster.supplier,
         preemptActiveJob,
@@ -759,8 +816,8 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         regrindService.incrementDailyMatrixCount(year, month, 'DEFECT_SCRAP', partName, day, resolvedQty);
         onSaved(
           isEnglish
-            ? `❌ ${scr.message} (Scrap limit reached — auto-scrapped, QC bypassed)`
-            : `❌ ${scr.message} (ครบลิมิตเจียร - คัดทิ้งอัตโนมัติไม่ต้องผ่าน QC)`,
+            ? `❌ ${scr.message} (Replacement budget: ฿${scrapValuation.replacementCostThb.toLocaleString()} · Net Saving: ฿0)`
+            : `❌ ${scr.message} (งบซื้อทดแทน: ฿${scrapValuation.replacementCostThb.toLocaleString()} · ไม่คิดค่าเจียร/Saving ฿0)`,
           res.ticket
         );
       } else if (isStartImmediate) {
@@ -802,20 +859,26 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       regrindCountAfter: nextCycle,
       maxRegrindAllowed,
       laborHours: resolvedLaborHours,
-      sparePartsUsed,
-      sparePartsCost,
+      sparePartsUsed: isScrap ? '' : sparePartsUsed,
+      sparePartsCost: isScrap ? 0 : sparePartsCost,
       newPartPricePerUnit: unitNewPrice,
       newPartPriceTotal: totalNewPrice,
       newPartPriceUsd: unitPriceUsd,
       totalTrueCost,
       netSavingTHB: netSaving,
       netSavingPct,
+      replacementCostThb: isScrap ? scrapValuation.replacementCostThb : undefined,
+      prematureScrapLossThb: isScrap ? scrapValuation.prematureScrapLossThb : undefined,
+      scrapClassification: isScrap ? scrapValuation.scrapClassification : undefined,
+      remainingLifePctBeforeScrap: isScrap ? scrapValuation.remainingLifePctBeforeScrap : undefined,
+      isScrapped: isScrap,
+      status: isScrap ? 'SCRAP' : 'PENDING',
       shotLifeMillion: selectedPartCostMaster.shotLifeMillion,
       supplier: selectedPartCostMaster.supplier,
-      ...(isEmergency ? { preemptActiveJob } : {})
+      ...(isEmergency && !isScrap ? { preemptActiveJob } : {})
     } as any);
 
-    if (isEmergency) {
+    if (isEmergency && !isScrap) {
       regrindService.markTicketAsEmergency(createdTicket.id, {
         preemptActiveJob,
         shiftHours,
@@ -824,7 +887,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     }
 
     if (isScrap) {
-      regrindService.scrapItem(createdTicket.id, isUnderMinLength ? 'OUT_OF_TOLERANCE' : resolvedDefectReason, scrapReasonCalculated, technician);
+      const scr = regrindService.scrapItem(createdTicket.id, isUnderMinLength ? 'OUT_OF_TOLERANCE' : resolvedDefectReason, scrapReasonCalculated, technician);
       regrindService.incrementDailyMatrixCount(
         year,
         month,
@@ -835,8 +898,8 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       );
       onSaved(
         isEnglish
-          ? `❌ Scrapped ${createdTicket.jobCode} (${partName}) — at limit, QC bypassed`
-          : `❌ บันทึกคัดทิ้ง ${createdTicket.jobCode} (${partName}) เรียบร้อย (ครบลิมิตเจียร - คัดทิ้งอัตโนมัติไม่ต้องผ่าน QC)`,
+          ? `❌ Scrapped ${createdTicket.jobCode} (${partName}) · ${scr.prNumber} · Replacement: ฿${scrapValuation.replacementCostThb.toLocaleString()} (Net Saving ฿0)`
+          : `❌ บันทึกคัดทิ้ง ${createdTicket.jobCode} (${partName}) · ออกใบขอซื้อ ${scr.prNumber} · งบซื้อทดแทน ฿${scrapValuation.replacementCostThb.toLocaleString()} (ไม่คิดค่าเจียร)`,
         createdTicket
       );
     } else if (isStartImmediate) {
@@ -883,7 +946,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    executeSubmit(executionMode === 'START_NOW');
+    executeSubmit(executionMode);
   };
 
   if (!isOpen) return null;
@@ -1064,10 +1127,10 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
             </div>
             <span
               className={`font-mono tabular-nums font-black ${
-                filledRequiredCount === totalRequiredCount ? 'text-emerald-300' : 'text-amber-300'
+                effectiveFilledRequiredCount === effectiveTotalRequiredCount ? 'text-emerald-300' : 'text-amber-300'
               }`}
             >
-              {filledRequiredCount} / {totalRequiredCount} {isEnglish ? 'complete' : 'ช่องครบแล้ว'}
+              {effectiveFilledRequiredCount} / {effectiveTotalRequiredCount} {isEnglish ? 'complete' : 'ช่องครบแล้ว'}
             </span>
           </div>
 
@@ -1799,145 +1862,250 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                 )}
               </div>
 
-              {/* Integrated True Cost & Labor Time Calculator Block */}
-              <div className="p-2 sm:p-2.5 rounded-xl bg-slate-950/95 border border-white/15 space-y-2 shrink-0">
+              {/* Integrated True Cost / Scrap Valuation & Labor Time Calculator Block */}
+              <div className={`p-2 sm:p-2.5 rounded-xl bg-slate-950/95 border space-y-2 shrink-0 ${
+                isScrapCostMode ? 'border-rose-500/45' : 'border-white/15'
+              }`}>
                 
-                {/* Live Savings Summary Banner (Read-only summary) */}
-                <div className="bg-slate-900/75 border border-white/10 rounded-xl p-2.5 space-y-1.5 font-mono">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-emerald-300 font-black flex items-center gap-1.5">
-                      <Calculator className="w-4 h-4 text-emerald-400" />
-                      <span>{isEnglish ? 'True Cost & Savings Engine' : 'คำนวณต้นทุนแท้จริง & ยอดประหยัด (True Cost & Savings)'}</span>
-                    </span>
-                    <span className={`px-2 py-0.5 rounded border font-black text-[11px] tabular-nums ${
-                      !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
-                        ? 'bg-slate-800 text-slate-300 border-white/10'
-                        : liveCostResult.step5NetCostSaving < 0
-                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
-                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                    }`}>
-                      {!isPartSelected
-                        ? '—'
-                        : selectedPartCostMaster.newPurchasePrice <= 0
-                        ? (isEnglish ? 'No Master Price' : 'ยังไม่ระบุราคาซื้อใหม่')
-                        : `${liveCostResult.step5SavingPercentage}% ${
-                            liveCostResult.step5NetCostSaving < 0
-                              ? (isEnglish ? 'Loss' : 'ขาดทุน')
-                              : (isEnglish ? 'Saved' : 'ประหยัด')
-                          }`}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-white/10">
-                    <div>
-                      <span className="text-[10px] text-slate-400 block">
-                        {isPartSelected && selectedPartCostMaster.newPurchasePrice > 0 && liveCostResult.step5NetCostSaving < 0
-                          ? (isEnglish ? 'NET LOSS:' : 'ขาดทุนเทียบซื้อใหม่:')
-                          : (isEnglish ? 'NET SAVING:' : 'ยอดประหยัดสุทธิ (NET SAVING):')}
+                {/* Live Summary Banner: Switches between True Regrind Savings vs ISO/MRO Scrap Valuation */}
+                {isScrapCostMode ? (
+                  <div className="bg-rose-950/25 border border-rose-500/35 rounded-xl p-2.5 space-y-2 font-mono">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-rose-200 font-black flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span>
+                          {isEnglish
+                            ? 'Scrap & Replacement Valuation (No Repair)'
+                            : 'ประเมินมูลค่างานคัดทิ้ง & งบเบิกทดแทน (ไม่ซ่อมเจียร)'}
+                        </span>
                       </span>
-                      <span className={`text-base font-black tabular-nums ${
+                      <span className="px-2 py-0.5 rounded border font-black text-[10.5px] tabular-nums bg-rose-500/20 text-rose-200 border-rose-500/40 whitespace-nowrap">
+                        {isEnglish ? 'SCRAP · ฿0 Saving' : 'SCRAP · ไม่คิดค่าซ่อม'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs pt-1.5 border-t border-rose-500/20">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">
+                          {isEnglish ? 'NET SAVING (UNREPAIRABLE):' : 'ยอดประหยัดสุทธิ (ซ่อมไม่ได้):'}
+                        </span>
+                        <span className="text-base font-black tabular-nums text-slate-300">
+                          ฿0 <span className="text-[11px] font-bold text-rose-300">(0%)</span>
+                        </span>
+                        <span className="text-[10px] text-slate-400 block">
+                          {isEnglish ? 'Regrind Cost: ฿0 (Not ground)' : 'ค่าซ่อมเจียร: ฿0 (งดส่งเจียร)'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">
+                          {isEnglish
+                            ? `Replacement Cost (${Math.max(1, quantity)} pcs):`
+                            : `งบเบิกซื้อทดแทน (${Math.max(1, quantity)} ชิ้น):`}
+                        </span>
+                        {selectedPartCostMaster.newPurchasePrice > 0 ? (
+                          <>
+                            <span className="text-sm font-black text-amber-300 tabular-nums">
+                              ฿{scrapValuation.replacementCostThb.toLocaleString()}
+                            </span>
+                            <span className="text-[10px] font-normal text-slate-400 block tabular-nums">
+                              ({isEnglish ? 'Unit' : 'ชิ้นละ'} ฿{selectedPartCostMaster.newPurchasePrice.toLocaleString()}
+                              {scrapValuation.replacementCostUsd > 0
+                                ? ` · ≈ $${scrapValuation.replacementCostUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                : ''})
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-xs font-bold text-slate-400">
+                            {isEnglish ? '฿0 (Price not set)' : '฿0 (ยังไม่ระบุราคา)'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* ISO / MRO Scrap Classification: Normal End-of-Life vs Premature Scrap Loss */}
+                    <div className={`px-2 py-1.5 rounded-lg border text-[10.5px] flex items-center justify-between gap-2 ${
+                      scrapValuation.scrapClassification === 'NORMAL_EOL'
+                        ? 'bg-slate-900/80 border-white/10 text-slate-300'
+                        : 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                    }`}>
+                      {scrapValuation.scrapClassification === 'NORMAL_EOL' ? (
+                        <>
+                          <span className="font-bold">
+                            {isEnglish
+                              ? 'Normal EOL Scrap (Full life utilized)'
+                              : 'หมดอายุตามสเปคปกติ (Normal End-of-Life)'}
+                          </span>
+                          <span className="font-black tabular-nums text-emerald-300 whitespace-nowrap">
+                            {isEnglish ? 'Premature Loss: ฿0' : 'สูญเสียก่อนอายุ: ฿0'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-bold">
+                            {isEnglish
+                              ? `Premature Scrap (${scrapValuation.remainingLifePctBeforeScrap}% life left)`
+                              : `คัดทิ้งก่อนครบอายุ (เหลืออายุ ${scrapValuation.remainingLifePctBeforeScrap}%)`}
+                          </span>
+                          <span className="font-black tabular-nums text-rose-300 whitespace-nowrap">
+                            {isEnglish
+                              ? `Loss: ฿${scrapValuation.prematureScrapLossThb.toLocaleString()}`
+                              : `มูลค่าสูญเสีย: ฿${scrapValuation.prematureScrapLossThb.toLocaleString()}`}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bg-slate-900/75 border border-white/10 rounded-xl p-2.5 space-y-1.5 font-mono">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-emerald-300 font-black flex items-center gap-1.5">
+                        <Calculator className="w-4 h-4 text-emerald-400" />
+                        <span>{isEnglish ? 'True Cost & Savings Engine' : 'คำนวณต้นทุนแท้จริง & ยอดประหยัด (True Cost & Savings)'}</span>
+                      </span>
+                      <span className={`px-2 py-0.5 rounded border font-black text-[11px] tabular-nums ${
                         !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
-                          ? 'text-slate-300'
+                          ? 'bg-slate-800 text-slate-300 border-white/10'
                           : liveCostResult.step5NetCostSaving < 0
-                          ? 'text-rose-400'
-                          : 'text-[#00FF7F]'
+                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                       }`}>
                         {!isPartSelected
                           ? '—'
                           : selectedPartCostMaster.newPurchasePrice <= 0
-                          ? (isEnglish ? '฿0 (Unset)' : '฿0 (ยังไม่ระบุราคา)')
-                          : liveCostResult.step5NetCostSaving < 0
-                          ? `-฿${Math.abs(liveCostResult.step5NetCostSaving).toLocaleString()}`
-                          : `฿${liveCostResult.step5NetCostSaving.toLocaleString()}`}
+                          ? (isEnglish ? 'No Master Price' : 'ยังไม่ระบุราคาซื้อใหม่')
+                          : `${liveCostResult.step5SavingPercentage}% ${
+                              liveCostResult.step5NetCostSaving < 0
+                                ? (isEnglish ? 'Loss' : 'ขาดทุน')
+                                : (isEnglish ? 'Saved' : 'ประหยัด')
+                            }`}
                       </span>
                     </div>
 
-                    <div>
-                      <span className="text-[10px] text-slate-400 block">
-                        {isEnglish
-                          ? `Total Grind Cost (${Math.max(1, quantity)} pcs):`
-                          : `ต้นทุนเจียรรวม (${Math.max(1, quantity)} ชิ้น):`}
-                      </span>
-                      <span className="text-sm font-black text-cyan-300 tabular-nums">
-                        {isPartSelected ? `฿${liveCostResult.step5GrandTotalJobCost.toLocaleString()}` : '—'}
-                        {isPartSelected && (
-                          <span className="text-[10px] font-normal text-slate-400 block">
-                            ({isEnglish ? 'vs New' : 'เทียบซื้อใหม่'} ฿{liveCostResult.step5TotalNewToolEquivalentCost.toLocaleString()})
-                          </span>
-                        )}
-                      </span>
+                    <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-white/10">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">
+                          {isPartSelected && selectedPartCostMaster.newPurchasePrice > 0 && liveCostResult.step5NetCostSaving < 0
+                            ? (isEnglish ? 'NET LOSS:' : 'ขาดทุนเทียบซื้อใหม่:')
+                            : (isEnglish ? 'NET SAVING:' : 'ยอดประหยัดสุทธิ (NET SAVING):')}
+                        </span>
+                        <span className={`text-base font-black tabular-nums ${
+                          !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
+                            ? 'text-slate-300'
+                            : liveCostResult.step5NetCostSaving < 0
+                            ? 'text-rose-400'
+                            : 'text-[#00FF7F]'
+                        }`}>
+                          {!isPartSelected
+                            ? '—'
+                            : selectedPartCostMaster.newPurchasePrice <= 0
+                            ? (isEnglish ? '฿0 (Unset)' : '฿0 (ยังไม่ระบุราคา)')
+                            : liveCostResult.step5NetCostSaving < 0
+                            ? `-฿${Math.abs(liveCostResult.step5NetCostSaving).toLocaleString()}`
+                            : `฿${liveCostResult.step5NetCostSaving.toLocaleString()}`}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">
+                          {isEnglish
+                            ? `Total Grind Cost (${Math.max(1, quantity)} pcs):`
+                            : `ต้นทุนเจียรรวม (${Math.max(1, quantity)} ชิ้น):`}
+                        </span>
+                        <span className="text-sm font-black text-cyan-300 tabular-nums">
+                          {isPartSelected ? `฿${liveCostResult.step5GrandTotalJobCost.toLocaleString()}` : '—'}
+                          {isPartSelected && (
+                            <span className="text-[10px] font-normal text-slate-400 block">
+                              ({isEnglish ? 'vs New' : 'เทียบซื้อใหม่'} ฿{liveCostResult.step5TotalNewToolEquivalentCost.toLocaleString()})
+                            </span>
+                          )}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
-                {/* Labor Time & Tech Input Controls (Required) */}
+                {/* Labor Time & Tech Input Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center text-xs">
                   <div>
                     <div className="flex items-center justify-between mb-0.5">
                       <span className="text-slate-100 font-extrabold text-[11px]">
-                        {isEnglish
+                        {isScrapCostMode
+                          ? (isEnglish ? 'Grind Time (Scrap = 0)' : 'เวลาในการเจียร (คัดทิ้ง = 0)')
+                          : isEnglish
                           ? (laborTimeUnit === 'MINUTES' ? 'Grinding Time (min)' : 'Labor Hours (hr)')
                           : (laborTimeUnit === 'MINUTES' ? 'เวลาในการซ่อม (นาที)' : 'เวลาในการซ่อม (ชม.)')}
-                        <span className="text-rose-400 ml-0.5">*</span>
+                        {!isScrapCostMode && <span className="text-rose-400 ml-0.5">*</span>}
                       </span>
-                      <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded border border-slate-700">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLaborTimeUnit('MINUTES');
-                            if (laborHours > 0) {
-                              setLaborInput(String(Math.round(laborHours * 60)));
-                            }
-                          }}
-                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold cursor-pointer ${
-                            laborTimeUnit === 'MINUTES' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-400'
-                          }`}
-                        >
-                          {isEnglish ? 'Min' : 'นาที'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLaborTimeUnit('HOURS');
-                            if (laborHours > 0) {
-                              setLaborInput(String(Number(laborHours.toFixed(2))));
-                            }
-                          }}
-                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold cursor-pointer ${
-                            laborTimeUnit === 'HOURS' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-400'
-                          }`}
-                        >
-                          {isEnglish ? 'Hr' : 'ชม.'}
-                        </button>
-                      </div>
+                      {!isScrapCostMode && (
+                        <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded border border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLaborTimeUnit('MINUTES');
+                              if (laborHours > 0) {
+                                setLaborInput(String(Math.round(laborHours * 60)));
+                              }
+                            }}
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold cursor-pointer ${
+                              laborTimeUnit === 'MINUTES' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-400'
+                            }`}
+                          >
+                            {isEnglish ? 'Min' : 'นาที'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLaborTimeUnit('HOURS');
+                              if (laborHours > 0) {
+                                setLaborInput(String(Number(laborHours.toFixed(2))));
+                              }
+                            }}
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold cursor-pointer ${
+                              laborTimeUnit === 'HOURS' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-400'
+                            }`}
+                          >
+                            {isEnglish ? 'Hr' : 'ชม.'}
+                          </button>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        step={laborTimeUnit === 'MINUTES' ? '5' : '0.25'}
-                        min="0"
-                        value={laborInput}
-                        placeholder={laborTimeUnit === 'MINUTES' ? '30' : '1.0'}
-                        onChange={e => {
-                          const raw = e.target.value;
-                          setLaborInput(raw);
-                          const val = parseFloat(raw);
-                          const hrs = Number.isFinite(val) && val > 0 ? (laborTimeUnit === 'MINUTES' ? val / 60 : val) : 0;
-                          setLaborHours(hrs);
-                          setValidationErrors([]);
-                        }}
-                        className={`w-20 px-2 py-1 border-2 rounded-lg font-mono font-black text-xs text-center focus:outline-none transition-colors ${
-                          isLaborFilled ? FILLED_FIELD_CLS : UNFILLED_FIELD_CLS
-                        }`}
-                      />
-                      <span className="text-slate-300 font-mono text-[11px] font-bold">
-                        {isEnglish ? (laborTimeUnit === 'MINUTES' ? 'min' : 'hr') : (laborTimeUnit === 'MINUTES' ? 'นาที' : 'ชม.')}
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-mono ml-auto tabular-nums">
-                        (= {laborHours.toFixed(2)} {isEnglish ? 'hr' : 'ชม.'})
-                      </span>
-                    </div>
+                    {isScrapCostMode ? (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-rose-500/30 text-[11px] font-mono font-bold text-slate-400 flex items-center justify-between">
+                        <span>0.00 {isEnglish ? 'hr' : 'ชม.'}</span>
+                        <span className="text-[10px] text-rose-300 font-sans">
+                          {isEnglish ? 'No grinding charged' : 'ไม่คิดค่าซ่อม/เครื่อง'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          step={laborTimeUnit === 'MINUTES' ? '5' : '0.25'}
+                          min="0"
+                          value={laborInput}
+                          placeholder={laborTimeUnit === 'MINUTES' ? '30' : '1.0'}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            setLaborInput(raw);
+                            const val = parseFloat(raw);
+                            const hrs = Number.isFinite(val) && val > 0 ? (laborTimeUnit === 'MINUTES' ? val / 60 : val) : 0;
+                            setLaborHours(hrs);
+                            setValidationErrors([]);
+                          }}
+                          className={`w-20 px-2 py-1 border-2 rounded-lg font-mono font-black text-xs text-center focus:outline-none transition-colors ${
+                            isLaborFilled ? FILLED_FIELD_CLS : UNFILLED_FIELD_CLS
+                          }`}
+                        />
+                        <span className="text-slate-300 font-mono text-[11px] font-bold">
+                          {isEnglish ? (laborTimeUnit === 'MINUTES' ? 'min' : 'hr') : (laborTimeUnit === 'MINUTES' ? 'นาที' : 'ชม.')}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono ml-auto tabular-nums">
+                          (= {laborHours.toFixed(2)} {isEnglish ? 'hr' : 'ชม.'})
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1960,111 +2128,170 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   </div>
                 </div>
 
-                {/* Preset Time Buttons */}
-                <div className="pt-1 border-t border-white/10 flex items-center gap-1 flex-wrap text-xs">
-                  <span className="text-[10px] text-slate-400 font-medium mr-1">{isEnglish ? 'Quick Select:' : 'เลือกด่วน:'}</span>
-                  {(isEnglish
-                    ? [
-                        { label: '15m', hours: 0.25 },
-                        { label: '30m', hours: 0.5 },
-                        { label: '45m', hours: 0.75 },
-                        { label: '1h', hours: 1.0 },
-                        { label: '1.5h', hours: 1.5 },
-                        { label: '2h', hours: 2.0 },
-                      ]
-                    : [
-                        { label: '15 น.', hours: 0.25 },
-                        { label: '30 น.', hours: 0.5 },
-                        { label: '45 น.', hours: 0.75 },
-                        { label: '1 ชม.', hours: 1.0 },
-                        { label: '1.5 ชม.', hours: 1.5 },
-                        { label: '2 ชม.', hours: 2.0 },
-                      ]
-                  ).map(p => {
-                    const isMatch = isLaborFilled && Math.abs(laborHours - p.hours) < 0.01;
-                    return (
-                      <button
-                        key={p.label}
-                        type="button"
-                        onClick={() => {
-                          setLaborHours(p.hours);
-                          setLaborInput(
-                            laborTimeUnit === 'MINUTES'
-                              ? String(Math.round(p.hours * 60))
-                              : String(p.hours)
-                          );
-                          setValidationErrors([]);
-                        }}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer transition-all border ${
-                          isMatch
-                            ? 'bg-emerald-400 text-slate-950 border-emerald-300 font-black'
-                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Preset Time Buttons (Hidden when part is SCRAP / Non-regrindable) */}
+                {!isScrapCostMode && (
+                  <div className="pt-1 border-t border-white/10 flex items-center gap-1 flex-wrap text-xs">
+                    <span className="text-[10px] text-slate-400 font-medium mr-1">{isEnglish ? 'Quick Select:' : 'เลือกด่วน:'}</span>
+                    {(isEnglish
+                      ? [
+                          { label: '15m', hours: 0.25 },
+                          { label: '30m', hours: 0.5 },
+                          { label: '45m', hours: 0.75 },
+                          { label: '1h', hours: 1.0 },
+                          { label: '1.5h', hours: 1.5 },
+                          { label: '2h', hours: 2.0 },
+                        ]
+                      : [
+                          { label: '15 น.', hours: 0.25 },
+                          { label: '30 น.', hours: 0.5 },
+                          { label: '45 น.', hours: 0.75 },
+                          { label: '1 ชม.', hours: 1.0 },
+                          { label: '1.5 ชม.', hours: 1.5 },
+                          { label: '2 ชม.', hours: 2.0 },
+                        ]
+                    ).map(p => {
+                      const isMatch = isLaborFilled && Math.abs(laborHours - p.hours) < 0.01;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {
+                            setLaborHours(p.hours);
+                            setLaborInput(
+                              laborTimeUnit === 'MINUTES'
+                                ? String(Math.round(p.hours * 60))
+                                : String(p.hours)
+                            );
+                            setValidationErrors([]);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer transition-all border ${
+                            isMatch
+                              ? 'bg-emerald-400 text-slate-950 border-emerald-300 font-black'
+                              : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                {/* Collapsible 5-Step Detailed Cost Breakdown Table */}
+                {/* Collapsible Breakdown Table (5-Step Grinding Cost OR 4-Step Scrap Valuation) */}
                 <div className="pt-1 border-t border-white/10">
                   <button
                     type="button"
                     onClick={() => setShowCostBreakdown(!showCostBreakdown)}
-                    className="w-full py-1 px-2 bg-slate-900 hover:bg-slate-850 rounded-lg text-cyan-300 border border-cyan-500/30 text-[11px] font-mono font-bold flex items-center justify-between cursor-pointer transition-colors"
+                    className={`w-full py-1 px-2 bg-slate-900 hover:bg-slate-850 rounded-lg border text-[11px] font-mono font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                      isScrapCostMode
+                        ? 'text-rose-300 border-rose-500/30'
+                        : 'text-cyan-300 border-cyan-500/30'
+                    }`}
                   >
                     <span className="flex items-center gap-1.5">
-                      <Calculator className="w-3.5 h-3.5 text-cyan-400" />
+                      <Calculator className={`w-3.5 h-3.5 ${isScrapCostMode ? 'text-rose-400' : 'text-cyan-400'}`} />
                       <span>
-                        {showCostBreakdown
-                          ? (isEnglish ? 'Hide 5-Step Cost Breakdown' : 'ซ่อนการแจกแจง 5 ขั้นตอน')
-                          : (isEnglish ? 'Show 5-Step Cost Breakdown (Steps 1–5)' : 'ดูการแจกแจง 5 ขั้นตอนการคำนวณ (Step 1-5 Breakdown)')}
+                        {isScrapCostMode
+                          ? (showCostBreakdown
+                              ? (isEnglish ? 'Hide MRO Scrap Valuation Breakdown' : 'ซ่อนรายละเอียดการประเมินมูลค่าคัดทิ้ง')
+                              : (isEnglish ? 'Show MRO Scrap & Replacement Valuation' : 'ดูการแจกแจงมูลค่าคัดทิ้ง (MRO Scrap Valuation)'))
+                          : (showCostBreakdown
+                              ? (isEnglish ? 'Hide 5-Step Cost Breakdown' : 'ซ่อนการแจกแจง 5 ขั้นตอน')
+                              : (isEnglish ? 'Show 5-Step Cost Breakdown (Steps 1–5)' : 'ดูการแจกแจง 5 ขั้นตอนการคำนวณ (Step 1-5 Breakdown)'))}
                       </span>
                     </span>
                     {showCostBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
 
                   {showCostBreakdown && (
-                    <div className="mt-2 bg-slate-950 p-2 rounded-xl border border-cyan-500/30 font-mono text-[10.5px] space-y-1.5 animate-fadeIn">
-                      <div className="grid grid-cols-12 gap-1 text-slate-400 font-bold border-b border-white/10 pb-1">
-                        <span className="col-span-8">{isEnglish ? 'Cost Calculation Step' : 'ขั้นตอนคำนวณต้นทุน'}</span>
-                        <span className="col-span-4 text-right">{isEnglish ? 'Amount (THB)' : 'จำนวนเงิน (THB)'}</span>
-                      </div>
+                    isScrapCostMode ? (
+                      <div className="mt-2 bg-slate-950 p-2 rounded-xl border border-rose-500/30 font-mono text-[10.5px] space-y-1.5 animate-fadeIn">
+                        <div className="grid grid-cols-12 gap-1 text-slate-400 font-bold border-b border-white/10 pb-1">
+                          <span className="col-span-8">{isEnglish ? 'MRO Scrap Valuation Item' : 'รายการประเมินมูลค่างานคัดทิ้ง'}</span>
+                          <span className="col-span-4 text-right">{isEnglish ? 'Amount (THB)' : 'จำนวนเงิน (THB)'}</span>
+                        </div>
 
-                      <div className="grid grid-cols-12 gap-1 text-slate-300">
-                        <span className="col-span-8 truncate">
-                          {isEnglish ? `Step 1: Machine & Power (${laborHours} hr)` : `Step 1: เครื่องจักร & ไฟฟ้า (${laborHours} ชม.)`}
-                        </span>
-                        <span className="col-span-4 text-right text-cyan-300 font-bold">฿{liveCostResult.step1TotalMachineAndPower.toLocaleString()}</span>
-                      </div>
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish
+                              ? `1. New Replacement Budget (${Math.max(1, quantity)} pcs)`
+                              : `1. งบจัดซื้อชิ้นส่วนใหม่ทดแทน (${Math.max(1, quantity)} ชิ้น)`}
+                          </span>
+                          <span className="col-span-4 text-right text-amber-300 font-bold tabular-nums">
+                            ฿{scrapValuation.replacementCostThb.toLocaleString()}
+                          </span>
+                        </div>
 
-                      <div className="grid grid-cols-12 gap-1 text-slate-300">
-                        <span className="col-span-8 truncate">
-                          {isEnglish ? 'Step 2: Operator Labor, OT & Skill' : 'Step 2: ค่าแรงช่าง, OT & ค่าสกิล'}
-                        </span>
-                        <span className="col-span-4 text-right text-purple-300 font-bold">฿{liveCostResult.step2TotalLaborCost.toLocaleString()}</span>
-                      </div>
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish ? '2. Utilized Tool Value (Consumed Life)' : '2. มูลค่าที่ใช้งานคุ้มค่าไปแล้ว'}
+                          </span>
+                          <span className="col-span-4 text-right text-emerald-300 font-bold tabular-nums">
+                            ฿{scrapValuation.utilizedValueThb.toLocaleString()}
+                          </span>
+                        </div>
 
-                      <div className="grid grid-cols-12 gap-1 text-slate-300">
-                        <span className="col-span-8 truncate">
-                          {isEnglish ? 'Step 3: CBN Wheel & Consumables' : 'Step 3: หินเจียร & วัสดุสิ้นเปลือง'}
-                        </span>
-                        <span className="col-span-4 text-right text-amber-300 font-bold">฿{liveCostResult.step3TotalConsumables.toLocaleString()}</span>
-                      </div>
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish
+                              ? `3. Premature Scrap Loss (${scrapValuation.remainingLifePctBeforeScrap}% unused)`
+                              : `3. มูลค่าสูญเสียก่อนอายุ (เหลือ ${scrapValuation.remainingLifePctBeforeScrap}%)`}
+                          </span>
+                          <span className={`col-span-4 text-right font-bold tabular-nums ${
+                            scrapValuation.prematureScrapLossThb > 0 ? 'text-rose-300' : 'text-slate-400'
+                          }`}>
+                            ฿{scrapValuation.prematureScrapLossThb.toLocaleString()}
+                          </span>
+                        </div>
 
-                      <div className="grid grid-cols-12 gap-1 text-slate-300">
-                        <span className="col-span-8 truncate">
-                          {isEnglish ? 'Step 4: QC & Workshop Utilities' : 'Step 4: ตรวจ QC & ส่วนกลางโรงซ่อม'}
-                        </span>
-                        <span className="col-span-4 text-right text-blue-300 font-bold">฿{liveCostResult.step4TotalQcAndOverhead.toLocaleString()}</span>
+                        <div className="grid grid-cols-12 gap-1 text-white font-bold pt-1 border-t border-white/10">
+                          <span className="col-span-8">
+                            {isEnglish ? '4. Regrind Cost & Net Saving (Locked)' : '4. ค่าเจียรซ่อม & ยอดประหยัดสุทธิ'}
+                          </span>
+                          <span className="col-span-4 text-right text-slate-300 font-black tabular-nums">฿0 / ฿0</span>
+                        </div>
                       </div>
+                    ) : (
+                      <div className="mt-2 bg-slate-950 p-2 rounded-xl border border-cyan-500/30 font-mono text-[10.5px] space-y-1.5 animate-fadeIn">
+                        <div className="grid grid-cols-12 gap-1 text-slate-400 font-bold border-b border-white/10 pb-1">
+                          <span className="col-span-8">{isEnglish ? 'Cost Calculation Step' : 'ขั้นตอนคำนวณต้นทุน'}</span>
+                          <span className="col-span-4 text-right">{isEnglish ? 'Amount (THB)' : 'จำนวนเงิน (THB)'}</span>
+                        </div>
 
-                      <div className="grid grid-cols-12 gap-1 text-white font-bold pt-1 border-t border-white/10">
-                        <span className="col-span-8">{isEnglish ? 'Total True Regrind Cost' : 'รวมต้นทุนเจียรจริงสุทธิ'}</span>
-                        <span className="col-span-4 text-right text-emerald-400 font-black">฿{liveCostResult.step5GrandTotalJobCost.toLocaleString()}</span>
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish ? `Step 1: Machine & Power (${laborHours} hr)` : `Step 1: เครื่องจักร & ไฟฟ้า (${laborHours} ชม.)`}
+                          </span>
+                          <span className="col-span-4 text-right text-cyan-300 font-bold">฿{liveCostResult.step1TotalMachineAndPower.toLocaleString()}</span>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish ? 'Step 2: Operator Labor, OT & Skill' : 'Step 2: ค่าแรงช่าง, OT & ค่าสกิล'}
+                          </span>
+                          <span className="col-span-4 text-right text-purple-300 font-bold">฿{liveCostResult.step2TotalLaborCost.toLocaleString()}</span>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish ? 'Step 3: CBN Wheel & Consumables' : 'Step 3: หินเจียร & วัสดุสิ้นเปลือง'}
+                          </span>
+                          <span className="col-span-4 text-right text-amber-300 font-bold">฿{liveCostResult.step3TotalConsumables.toLocaleString()}</span>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-1 text-slate-300">
+                          <span className="col-span-8 truncate">
+                            {isEnglish ? 'Step 4: QC & Workshop Utilities' : 'Step 4: ตรวจ QC & ส่วนกลางโรงซ่อม'}
+                          </span>
+                          <span className="col-span-4 text-right text-blue-300 font-bold">฿{liveCostResult.step4TotalQcAndOverhead.toLocaleString()}</span>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-1 text-white font-bold pt-1 border-t border-white/10">
+                          <span className="col-span-8">{isEnglish ? 'Total True Regrind Cost' : 'รวมต้นทุนเจียรจริงสุทธิ'}</span>
+                          <span className="col-span-4 text-right text-emerald-400 font-black">฿{liveCostResult.step5GrandTotalJobCost.toLocaleString()}</span>
+                        </div>
                       </div>
-                    </div>
+                    )
                   )}
                 </div>
 
@@ -2159,12 +2386,16 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         <div className="shrink-0 px-3.5 sm:px-5 py-2 sm:py-2.5 border-t border-white/15 bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-2.5 flex-wrap sm:flex-nowrap">
           <div className="text-xs font-mono text-slate-300 flex items-center gap-2">
             <span>{isEnglish ? 'After Grind:' : 'หลังเจียร:'}</span>
-            <strong className={`text-base font-black tabular-nums ${isUnderMinLength ? 'text-rose-400' : 'text-emerald-300'}`}>
+            <strong className={`text-base font-black tabular-nums ${isEngineeringScrap ? 'text-rose-400' : 'text-emerald-300'}`}>
               {isPartSelected ? `${resultLengthMm.toFixed(2)} mm` : '—'}
             </strong>
-            {isUnderMinLength && (
-              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold font-sans">
-                {isEnglish ? '⚠️ Below Min Spec' : '⚠️ ต่ำกว่าสเปค'}
+            {isEngineeringScrap && (
+              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold font-sans whitespace-nowrap">
+                {isNonRegrindablePart
+                  ? (isEnglish ? '🚫 Non-Regrindable' : '🚫 ห้ามเจียรซ้ำ')
+                  : isUnderMinLength
+                  ? (isEnglish ? '⚠️ Below Min Spec' : '⚠️ ต่ำกว่าสเปค')
+                  : (isEnglish ? '⚠️ Max Cycles Reached' : '⚠️ เกินรอบเจียร')}
               </span>
             )}
           </div>
@@ -2180,27 +2411,51 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
             <button
               type="button"
+              disabled={isEngineeringScrap}
               onClick={() => {
+                if (isEngineeringScrap) return;
                 setExecutionMode('QUEUE_TICKET');
                 executeSubmit('QUEUE_TICKET');
               }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer border border-cyan-500/40 bg-slate-900/90 hover:bg-cyan-950/50 text-cyan-300 hover:text-cyan-200 transition-all active:scale-95 shadow-sm whitespace-nowrap"
-              title={isEnglish ? 'Save to Regrind Queue' : 'บันทึกเข้าคิวงาน'}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border transition-all whitespace-nowrap ${
+                isEngineeringScrap
+                  ? 'border-slate-700 bg-slate-900/50 text-slate-500 opacity-50 cursor-not-allowed'
+                  : 'cursor-pointer border-cyan-500/40 bg-slate-900/90 hover:bg-cyan-950/50 text-cyan-300 hover:text-cyan-200 active:scale-95 shadow-sm'
+              }`}
+              title={
+                isEngineeringScrap
+                  ? (isEnglish
+                      ? 'Disabled: Part is below Min Spec, exceeds max cycles, or is non-regrindable'
+                      : 'ปิดใช้งาน: ชิ้นงานต่ำกว่าสเปค Min / เกินรอบเจียร / ห้ามเจียรซ้ำ')
+                  : (isEnglish ? 'Save to Regrind Queue' : 'บันทึกเข้าคิวงาน')
+              }
             >
-              <Check className="w-3.5 h-3.5 text-cyan-400" />
+              {isEngineeringScrap ? <Lock className="w-3.5 h-3.5 text-slate-500" /> : <Check className="w-3.5 h-3.5 text-cyan-400" />}
               <span>{existingTicket ? (isEnglish ? 'Save Changes' : 'บันทึกแก้ไข') : (isEnglish ? '⏳ Add to Queue' : '⏳ ลงคิวรอ')}</span>
             </button>
 
             <button
               type="button"
+              disabled={isEngineeringScrap}
               onClick={() => {
+                if (isEngineeringScrap) return;
                 setExecutionMode('START_NOW');
                 executeSubmit('START_NOW');
               }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer shadow-lg bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-400 hover:from-emerald-400 hover:via-teal-400 hover:to-cyan-300 text-slate-950 shadow-emerald-500/30 transition-all active:scale-95 whitespace-nowrap"
-              title={isEnglish ? 'Save & Start Grinding Immediately' : 'บันทึกและเริ่มเจียรทันที'}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 transition-all whitespace-nowrap ${
+                isEngineeringScrap
+                  ? 'bg-slate-800 text-slate-500 border border-slate-700 opacity-50 cursor-not-allowed'
+                  : 'cursor-pointer shadow-lg bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-400 hover:from-emerald-400 hover:via-teal-400 hover:to-cyan-300 text-slate-950 shadow-emerald-500/30 active:scale-95'
+              }`}
+              title={
+                isEngineeringScrap
+                  ? (isEnglish
+                      ? 'Disabled: Cannot grind part below Min Spec or non-regrindable'
+                      : 'ปิดใช้งาน: ไม่สามารถเริ่มเจียรงานที่ตกสเปคหรือห้ามเจียรซ้ำได้')
+                  : (isEnglish ? 'Save & Start Grinding Immediately' : 'บันทึกและเริ่มเจียรทันที')
+              }
             >
-              <Play className="w-3 h-3 fill-slate-950 text-slate-950" />
+              {isEngineeringScrap ? <Lock className="w-3 h-3 text-slate-500" /> : <Play className="w-3 h-3 fill-slate-950 text-slate-950" />}
               <span>{isEnglish ? '⚡ Start Now' : '⚡ เริ่มเจียรทันที'}</span>
             </button>
 
@@ -2210,11 +2465,17 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                 setExecutionMode('SCRAP_NOW');
                 executeSubmit('SCRAP_NOW');
               }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer shadow-lg bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white shadow-rose-900/40 transition-all active:scale-95 whitespace-nowrap"
-              title={isEnglish ? 'Record as Scrapped (Scrap Limit)' : 'บันทึกคัดทิ้ง (Scrap)'}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer shadow-lg bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white shadow-rose-900/40 transition-all active:scale-95 whitespace-nowrap ${
+                isEngineeringScrap ? 'ring-2 ring-rose-400/70' : ''
+              }`}
+              title={isEnglish ? 'Record as Scrapped & Issue Replacement PR' : 'บันทึกคัดทิ้ง & ออกใบขอซื้อทดแทน (PR)'}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{isEnglish ? '🗑️ Scrap' : '🗑️ คัดทิ้ง'}</span>
+              <span>
+                {isEngineeringScrap
+                  ? (isEnglish ? '🗑️ Confirm Scrap & PR' : '🗑️ คัดทิ้ง & เบิกทดแทน')
+                  : (isEnglish ? '🗑️ Scrap' : '🗑️ คัดทิ้ง')}
+              </span>
             </button>
           </div>
         </div>

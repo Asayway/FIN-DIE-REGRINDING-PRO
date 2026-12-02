@@ -508,15 +508,75 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
             const unitUsd = ticket.newPartPriceUsd !== undefined ? ticket.newPartPriceUsd : (canonical?.purchasePriceUsd ?? 0);
             const totalNewThb = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((unitThb * qty).toFixed(2));
             const totalNewUsd = unitUsd > 0 ? Number((unitUsd * qty).toFixed(2)) : 0;
-            const trueCost = ticket.totalTrueCost !== undefined
+            const isScrapTicket = isScrap || ticket.status === 'SCRAP' || ticket.status === 'CANCELLED' || Boolean(ticket.isScrapped);
+            const trueCost = isScrapTicket
+              ? 0
+              : ticket.totalTrueCost !== undefined
               ? ticket.totalTrueCost
               : (ticket.laborHours ? Math.round(ticket.laborHours * 180 + 320) : 506.50);
-            const netSaving = ticket.netSavingTHB !== undefined
+            const netSaving = isScrapTicket
+              ? 0
+              : ticket.netSavingTHB !== undefined
               ? ticket.netSavingTHB
               : (totalNewThb > 0 ? Math.max(0, totalNewThb - trueCost) : 0);
-            const savingPct = ticket.netSavingPct !== undefined
+            const savingPct = isScrapTicket
+              ? 0
+              : ticket.netSavingPct !== undefined
               ? ticket.netSavingPct
               : (totalNewThb > 0 ? Number(((netSaving / totalNewThb) * 100).toFixed(2)) : 0);
+
+            if (isScrapTicket) {
+              const scrapLoss = ticket.prematureScrapLossThb ?? 0;
+              return (
+                <div className="p-3 rounded-xl bg-gradient-to-r from-rose-950/75 via-slate-950 to-amber-950/40 border border-rose-500/50 space-y-1.5 font-mono">
+                  <div className="flex items-center justify-between text-[11px] gap-2">
+                    <span className="font-bold text-rose-300 flex items-center gap-1.5">
+                      <span>🗑️</span>
+                      <span>
+                        {isEn
+                          ? 'Scrap & Replacement Valuation (Non-Regrindable)'
+                          : 'ประเมินมูลค่าคัดทิ้ง & เบิกซื้อทดแทน (Non-Regrindable)'}
+                      </span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-black border border-rose-500/40 whitespace-nowrap">
+                      {isEn ? '0% Saving • Scrap' : '0% ประหยัด • คัดทิ้ง'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                    <div className="p-2 rounded-lg bg-slate-900 border border-rose-500/30">
+                      <span className="text-[10px] text-rose-300 block font-sans font-bold">
+                        {isEn ? 'Replacement Cost' : 'งบเบิกซื้อใหม่ทดแทน'}
+                      </span>
+                      <strong className="text-xs text-rose-200 font-bold tabular-nums">
+                        ฿{totalNewThb.toLocaleString()}
+                        {totalNewUsd > 0 && <span className="text-[10px] text-sky-400 ml-1">(${totalNewUsd.toLocaleString()})</span>}
+                      </strong>
+                    </div>
+
+                    <div className="p-2 rounded-lg bg-slate-900 border border-white/5">
+                      <span className="text-[10px] text-slate-400 block font-sans">
+                        {isEn ? 'Grinding Cost' : 'ต้นทุนซ่อมเจียร'}
+                      </span>
+                      <strong className="text-xs text-slate-300 font-bold tabular-nums">
+                        ฿0 <span className="text-[10px] text-slate-400 font-sans">({isEn ? 'Not repaired' : 'ไม่ซ่อม'})</span>
+                      </strong>
+                    </div>
+
+                    <div className="p-2 rounded-lg bg-slate-900 border border-amber-500/30 col-span-2 sm:col-span-1">
+                      <span className="text-[10px] text-amber-300 block font-sans font-bold">
+                        {scrapLoss > 0
+                          ? (isEn ? 'Premature Scrap Loss' : 'มูลค่าเสียหายก่อนวัย')
+                          : (isEn ? 'Net Saving (Scrap)' : 'ยอดประหยัดสุทธิ')}
+                      </span>
+                      <strong className={`text-xs font-black tabular-nums ${scrapLoss > 0 ? 'text-amber-300' : 'text-slate-400'}`}>
+                        {scrapLoss > 0 ? `฿${scrapLoss.toLocaleString()}` : '฿0'}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-950/70 via-slate-950 to-cyan-950/70 border border-emerald-500/40 space-y-1.5 font-mono">

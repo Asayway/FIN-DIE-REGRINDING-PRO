@@ -225,16 +225,25 @@ export const RegrindingTransactionTab: React.FC<RegrindingTransactionTabProps> =
                         <div className="text-[10px] text-slate-500">${purchasePriceUsd.toFixed(2)}</div>
                       </td>
                       <td className="py-3 px-2.5 text-right whitespace-nowrap">
-                        <div className="text-white font-bold">฿{t.totalRepairCost.toLocaleString()}</div>
-                        <div className="text-[10px] text-cyan-500 font-sans">
-                          (L: {t.actualLaborHours || t.laborHours || 0}h)
-                        </div>
+                        {t.qualityResult === 'SCRAP' ? (
+                          <div>
+                            <div className="text-slate-400 font-bold">฿0</div>
+                            <div className="text-[10px] text-rose-400 font-sans">ซ่อมไม่ได้ / คัดทิ้ง</div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="text-white font-bold">฿{t.totalRepairCost.toLocaleString()}</div>
+                            <div className="text-[10px] text-cyan-500 font-sans">
+                              (L: {t.actualLaborHours || t.laborHours || 0}h)
+                            </div>
+                          </>
+                        )}
                       </td>
-                      <td className="py-3 px-2.5 text-right font-black text-[#00FF7F] whitespace-nowrap text-sm">
-                        ฿{t.netSaving.toLocaleString()}
+                      <td className={`py-3 px-2.5 text-right font-black whitespace-nowrap text-sm ${t.qualityResult === 'SCRAP' ? 'text-rose-400' : 'text-[#00FF7F]'}`}>
+                        {t.qualityResult === 'SCRAP' ? '฿0' : `฿${t.netSaving.toLocaleString()}`}
                       </td>
-                      <td className="py-3 px-2 text-center whitespace-nowrap font-bold text-[#00FF7F]">
-                        {t.savingPercentage}%
+                      <td className={`py-3 px-2 text-center whitespace-nowrap font-bold ${t.qualityResult === 'SCRAP' ? 'text-rose-400 text-[11px]' : 'text-[#00FF7F]'}`}>
+                        {t.qualityResult === 'SCRAP' ? '0% (SCRAP)' : `${t.savingPercentage}%`}
                       </td>
                       <td className="py-3 px-2.5 text-center whitespace-nowrap">
                         {t.hasActualLife ? (
