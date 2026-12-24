@@ -17,6 +17,11 @@ export interface ManagementPdfKpiSummary {
   scrapPieces: number;
   scrapRatePct: number;
   scrapNewValueLoss: number;
+  scrapPrematureLoss?: number;
+  allTimeScrapJobs?: number;
+  allTimeScrapPieces?: number;
+  allTimeScrapLoss?: number;
+  allTimePrematureScrapLoss?: number;
 }
 
 export interface ManagementPdfStatusSummary {
@@ -49,7 +54,8 @@ export interface ManagementPdfReportPayload {
   trend: ManagementPdfTrendPoint[];
   lines: ManagementPdfLineRow[];
   topRepaired: Array<{ partName: string; partCode: string; jobs: number; pieces: number; totalSaving: number }>;
-  topScrapped: Array<{ partName: string; scrapJobs: number; scrapPieces: number; lostValueThb: number }>;
+  topScrapped: Array<{ partName: string; scrapJobs: number; scrapPieces: number; lostValueThb: number; prematureLossThb?: number }>;
+  topScrappedIsAllTime?: boolean;
   topReasons: Array<{ label: string; count: number; pct: number; repairCost: number }>;
 }
 
@@ -63,6 +69,14 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
     trimmed = trimmed.slice(0, -1);
   }
   return `${trimmed}...`;
+}
+
+function formatScrapThb(val: number): string {
+  const rounded = Number((val || 0).toFixed(2));
+  return rounded.toLocaleString(undefined, {
+    minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2,
+    maximumFractionDigits: 2
+  });
 }
 
 function drawRoundedRect(
@@ -149,7 +163,38 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
   const kpiW = (CW - kpiGap * 3) / 4;
   const kpiH = 148;
 
-  const kpiCards = [
+  const hasPeriodScrap = payload.kpi.scrapJobs > 0;
+  const hasAllTimeScrap = (payload.kpi.allTimeScrapJobs ?? 0) > 0;
+  const isScrapFallbackAllTime = !hasPeriodScrap && hasAllTimeScrap;
+
+  const displayScrapJobs = hasPeriodScrap
+    ? payload.kpi.scrapJobs
+    : (payload.kpi.allTimeScrapJobs ?? 0);
+  const displayScrapPieces = hasPeriodScrap
+    ? payload.kpi.scrapPieces
+    : (payload.kpi.allTimeScrapPieces ?? payload.kpi.allTimeScrapJobs ?? 0);
+  const displayPrematureLoss = hasPeriodScrap
+    ? (payload.kpi.scrapPrematureLoss ?? 0)
+    : (payload.kpi.allTimePrematureScrapLoss ?? 0);
+  const displayReplacementCost = hasPeriodScrap
+    ? payload.kpi.scrapNewValueLoss
+    : (payload.kpi.allTimeScrapLoss ?? 0);
+  const hasAnyScrap = displayScrapJobs > 0;
+  const isNormalEolOnly = hasAnyScrap && displayPrematureLoss <= 0 && displayReplacementCost > 0;
+  const scrapScopeText = isScrapFallbackAllTime
+    ? (isEn ? 'All Time' : 'สะสมทั้งหมด')
+    : payload.kpi.periodLabel;
+
+  const kpiCards: Array<{
+    title: string;
+    value: string;
+    badge: string;
+    badgeSub?: string;
+    sub: string;
+    border: string;
+    valueColor: string;
+    bg: string;
+  }> = [
     {
       title: isEn ? 'Net Cost Saving' : 'ยอดเงินที่ Saving ได้สุทธิ',
       value: `฿${Math.round(payload.kpi.totalNetSaving).toLocaleString()}`,
@@ -182,16 +227,25 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
       bg: '#fffbeb'
     },
     {
-      title: isEn ? 'Job Volume & Scrap Rate' : 'ปริมาณงาน & การคัดทิ้ง (Scrap)',
-      value: isEn ? `${payload.kpi.totalLogs} Jobs` : `${payload.kpi.totalLogs} ใบงาน`,
-      badge: isEn
-        ? `Scrap ${payload.kpi.scrapJobs} (${payload.kpi.scrapRatePct.toFixed(1)}%)`
-        : `คัดทิ้ง ${payload.kpi.scrapJobs} (${payload.kpi.scrapRatePct.toFixed(1)}%)`,
-      sub: isEn
-        ? `Scrap Value Loss: ฿${Math.round(payload.kpi.scrapNewValueLoss).toLocaleString()}`
-        : `มูลค่าคัดทิ้ง ฿${Math.round(payload.kpi.scrapNewValueLoss).toLocaleString()}`,
+      title: isEn ? 'Scrapped Jobs & Loss' : 'งานคัดทิ้ง & มูลค่าคัดทิ้ง',
+      value: `฿${formatScrapThb(displayPrematureLoss)}`,
+      badge: hasAnyScrap
+        ? (isEn
+            ? `${displayScrapJobs} ${displayScrapJobs === 1 ? 'Item' : 'Items'}`
+            : `${displayScrapJobs} รายการ`)
+        : '',
+      badgeSub: hasAnyScrap ? scrapScopeText : undefined,
+      sub: hasAnyScrap
+        ? isNormalEolOnly
+          ? (isEn
+              ? `New ฿${formatScrapThb(displayReplacementCost)} · Normal EOL`
+              : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ครบอายุปกติ`)
+          : (isEn
+              ? `New ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} pcs`
+              : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} ชิ้น`)
+        : (isEn ? 'No scrap records' : 'ไม่มีรายการคัดทิ้ง'),
       border: '#e11d48',
-      valueColor: '#be123c',
+      valueColor: isNormalEolOnly ? '#b45309' : '#be123c',
       bg: '#fff1f2'
     }
   ];
@@ -208,9 +262,22 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
     ctx.font = `700 32px ${FONT_MONO}`;
     ctx.fillText(truncateText(ctx, c.value, kpiW - 28), cx + 16, y + 78);
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillText(c.badge, cx + 16, y + 106);
+    if (c.badge) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 18px ${FONT_MONO}`;
+      ctx.fillText(c.badge, cx + 16, y + 106);
+
+      if (c.badgeSub) {
+        const badgeW = ctx.measureText(c.badge).width;
+        ctx.fillStyle = '#be123c';
+        ctx.font = `600 14px ${FONT_SANS}`;
+        const maxSubW = kpiW - 32 - badgeW - 12;
+        if (maxSubW > 40) {
+          const rightText = truncateText(ctx, c.badgeSub, maxSubW);
+          ctx.fillText(rightText, cx + kpiW - ctx.measureText(rightText).width - 16, y + 105);
+        }
+      }
+    }
 
     ctx.fillStyle = '#475569';
     ctx.font = `500 16px ${FONT_SANS}`;
@@ -469,12 +536,15 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
       ctx.fillText(truncateText(ctx, r.col1, topColW - 70), tx + 54, ry + 24);
 
       ctx.fillStyle = accent;
-      ctx.font = `600 15px ${FONT_MONO}`;
+      ctx.font = `600 14.5px ${FONT_MONO}`;
       ctx.fillText(r.col2, tx + 54, ry + 48);
+      const col2W = ctx.measureText(r.col2).width;
 
       ctx.fillStyle = '#475569';
-      ctx.font = `500 15px ${FONT_MONO}`;
-      ctx.fillText(r.col3, tx + topColW - ctx.measureText(r.col3).width - 20, ry + 48);
+      ctx.font = `500 14px ${FONT_MONO}`;
+      const maxCol3W = Math.max(80, topColW - 54 - col2W - 28);
+      const col3Text = truncateText(ctx, r.col3, maxCol3W);
+      ctx.fillText(col3Text, tx + topColW - ctx.measureText(col3Text).width - 18, ry + 48);
     }
   };
 
@@ -490,14 +560,25 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
     isEn ? 'No regrind repairs in this period' : 'ไม่มีประวัติงานซ่อมในช่วงเวลานี้'
   );
 
+  const topScrapTitle = payload.topScrappedIsAllTime || isScrapFallbackAllTime
+    ? (isEn ? 'Top 10 Most Scrapped Parts (All Time)' : 'Top 10 ชิ้นงานที่ทิ้งบ่อยที่สุด (สะสม)')
+    : (isEn ? 'Top 10 Most Scrapped Parts' : 'Top 10 ชิ้นงานที่ทิ้งบ่อยที่สุด (Scrap)');
+
   renderTopColumn(
     1,
-    isEn ? 'Top 10 Most Scrapped Parts' : 'Top 10 ชิ้นงานที่ทิ้งบ่อยที่สุด (Scrap)',
+    topScrapTitle,
     '#be123c',
     payload.topScrapped.map(p => ({
       col1: p.partName,
-      col2: isEn ? `${p.scrapJobs} jobs (${p.scrapPieces} pcs)` : `${p.scrapJobs} ครั้ง (${p.scrapPieces} ชิ้น)`,
-      col3: `฿${Math.round(p.lostValueThb).toLocaleString()}`
+      col2: isEn
+        ? `${p.scrapJobs} ${p.scrapJobs === 1 ? 'job' : 'jobs'} (${p.scrapPieces} pcs)`
+        : `${p.scrapJobs} ครั้ง (${p.scrapPieces} ชิ้น)`,
+      col3:
+        p.prematureLossThb !== undefined && p.prematureLossThb > 0
+          ? (isEn
+              ? `Loss ฿${formatScrapThb(p.prematureLossThb)} / New ฿${formatScrapThb(p.lostValueThb)}`
+              : `เสีย ฿${formatScrapThb(p.prematureLossThb)} / ใหม่ ฿${formatScrapThb(p.lostValueThb)}`)
+          : `฿${formatScrapThb(p.lostValueThb)}`
     })),
     isEn ? 'No scrapped tooling in this period' : 'ไม่มีรายการคัดทิ้งในช่วงเวลานี้'
   );

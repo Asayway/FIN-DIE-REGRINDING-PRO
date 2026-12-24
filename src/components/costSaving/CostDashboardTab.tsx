@@ -49,6 +49,7 @@ import { resolveUnifiedStatusKey, CanonicalStatusKey } from '../../utils/statusH
 import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { buildRepairStockRows } from '../../utils/repairStockSync';
 import { exportManagementReportPDF } from '../../utils/managementReportPdf';
+import { resolveRecordScrapValuation } from '../../utils/scrapValuation';
 import { useLanguage } from '../../i18n';
 
 interface CostDashboardTabProps {
@@ -209,14 +210,21 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
       }).purchasePriceThb
     : 0;
 
-  const newPrice =
+  const explicitPrice =
     rec.replacementCostThb !== undefined
       ? Number(rec.replacementCostThb)
       : rec.newPartPriceTotal !== undefined
       ? Number(rec.newPartPriceTotal)
       : rec.newPartPriceThb !== undefined
       ? Number(rec.newPartPriceThb)
-      : Number((canonicalUnitPrice * qty).toFixed(2));
+      : 0;
+
+  const newPrice =
+    explicitPrice > 0
+      ? explicitPrice
+      : canonicalUnitPrice > 0
+      ? Number((canonicalUnitPrice * qty).toFixed(2))
+      : 0;
 
   const explicitSaving = rec.netSavingTHB ?? rec.netSavingThb;
   const netSaving = isScrap
@@ -225,12 +233,15 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
     ? Math.max(0, Number(explicitSaving))
     : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
 
+  const scrapValuation = resolveRecordScrapValuation(rec, partMaster, storageService.getUsdExchangeRate());
+
   return {
     qty,
     laborMinutes,
     repairCost,
-    newPrice,
-    netSaving
+    newPrice: isScrap && scrapValuation.replacementCostThb > 0 ? scrapValuation.replacementCostThb : newPrice,
+    netSaving,
+    scrapValuation
   };
 }
 
@@ -253,9 +264,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   );
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [topListScope, setTopListScope] = useState<'PERIOD' | 'ALL_TIME'>('PERIOD');
+  const [scrapTopScope, setScrapTopScope] = useState<'PERIOD' | 'ALL_TIME'>('ALL_TIME');
   const [topDisplayLimit, setTopDisplayLimit] = useState<5 | 10>(5);
   const [chartViewMode, setChartViewMode] = useState<'SPLIT' | 'TREND' | 'CUMULATIVE'>('SPLIT');
-  const [showChartDataLabels, setShowChartDataLabels] = useState<boolean>(false);
+  const [showChartDataLabels, setShowChartDataLabels] = useState<boolean>(true);
 
   const formatCompactThbLabel = (val: number): string => {
     const sign = val < 0 ? '-' : '';
@@ -489,6 +501,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     let scrapJobs = 0;
     let scrapPieces = 0;
     let scrapNewValueLoss = 0;
+    let scrapPrematureLoss = 0;
+    let scrapUtilizedValue = 0;
+    let prematureScrapJobs = 0;
+    let normalEolScrapJobs = 0;
 
     periodFilteredRecords.forEach(rec => {
       const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
@@ -498,7 +514,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       if (statusKey === 'SCRAP') {
         scrapJobs += 1;
         scrapPieces += fin.qty;
-        scrapNewValueLoss += fin.newPrice;
+        scrapNewValueLoss += fin.scrapValuation.replacementCostThb;
+        scrapPrematureLoss += fin.scrapValuation.prematureScrapLossThb;
+        scrapUtilizedValue += fin.scrapValuation.utilizedValueThb;
+        if (fin.scrapValuation.scrapClassification === 'PREMATURE_SCRAP') {
+          prematureScrapJobs += 1;
+        } else {
+          normalEolScrapJobs += 1;
+        }
       } else {
         validJobs += 1;
         validPieces += fin.qty;
@@ -510,6 +533,21 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           realizedNewPurchase += fin.newPrice;
           realizedNetSaving += fin.netSaving;
         }
+      }
+    });
+
+    let allTimeScrapJobs = 0;
+    let allTimeScrapPieces = 0;
+    let allTimeScrapLoss = 0;
+    let allTimePrematureScrapLoss = 0;
+    lineFilteredRecords.forEach(rec => {
+      if (resolveUnifiedStatusKey(rec) === 'SCRAP') {
+        const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+        const fin = extractRecordFinancials(rec, pm);
+        allTimeScrapJobs += 1;
+        allTimeScrapPieces += fin.qty;
+        allTimeScrapLoss += fin.scrapValuation.replacementCostThb;
+        allTimePrematureScrapLoss += fin.scrapValuation.prematureScrapLossThb;
       }
     });
 
@@ -531,9 +569,17 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       scrapJobs,
       scrapPieces,
       scrapNewValueLoss,
-      scrapRatePct
+      scrapPrematureLoss,
+      scrapUtilizedValue,
+      prematureScrapJobs,
+      normalEolScrapJobs,
+      scrapRatePct,
+      allTimeScrapJobs,
+      allTimeScrapPieces,
+      allTimeScrapLoss,
+      allTimePrematureScrapLoss
     };
-  }, [periodFilteredRecords, partMasterMap]);
+  }, [periodFilteredRecords, lineFilteredRecords, partMasterMap]);
 
   // -------------------------------------------------------------
   // 5. FULL-WIDTH ADAPTIVE TREND CHART SERIES
@@ -745,7 +791,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       .map(item => ({ ...item, lineList: Array.from(item.lines).join(', ') }));
   }, [topAnalyticsSourceRecords, partMasterMap]);
 
-  // Top 10 Scrapped Parts
+  // Top 10 Scrapped Parts (defaults to ALL_TIME independently, switches to PERIOD on filter change)
+  const scrapAnalyticsSourceRecords = useMemo(() => {
+    return scrapTopScope === 'PERIOD' ? periodFilteredRecords : lineFilteredRecords;
+  }, [scrapTopScope, periodFilteredRecords, lineFilteredRecords]);
+
   const top10ScrappedParts = useMemo(() => {
     const map = new Map<
       string,
@@ -756,11 +806,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         scrapJobs: number;
         scrapPieces: number;
         lostValueThb: number;
+        prematureLossThb: number;
+        prematureCount: number;
+        normalEolCount: number;
         reasons: Map<string, number>;
       }
     >();
 
-    topAnalyticsSourceRecords.forEach(rec => {
+    scrapAnalyticsSourceRecords.forEach(rec => {
       if (resolveUnifiedStatusKey(rec) !== 'SCRAP') return;
       const partName = (rec.partName || rec.partCode || 'Unknown Part').trim();
       const partCode = (rec.partCode || '').trim();
@@ -776,23 +829,32 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         scrapJobs: 0,
         scrapPieces: 0,
         lostValueThb: 0,
+        prematureLossThb: 0,
+        prematureCount: 0,
+        normalEolCount: 0,
         reasons: new Map<string, number>()
       };
       cur.scrapJobs += 1;
       cur.scrapPieces += fin.qty;
-      cur.lostValueThb += fin.newPrice;
+      cur.lostValueThb += fin.scrapValuation.replacementCostThb;
+      cur.prematureLossThb += fin.scrapValuation.prematureScrapLossThb;
+      if (fin.scrapValuation.scrapClassification === 'PREMATURE_SCRAP') {
+        cur.prematureCount += 1;
+      } else {
+        cur.normalEolCount += 1;
+      }
       cur.reasons.set(reason, (cur.reasons.get(reason) || 0) + 1);
       map.set(mapKey, cur);
     });
 
     return Array.from(map.values())
-      .sort((a, b) => b.scrapJobs - a.scrapJobs || b.scrapPieces - a.scrapPieces || b.lostValueThb - a.lostValueThb)
+      .sort((a, b) => b.scrapJobs - a.scrapJobs || b.scrapPieces - a.scrapPieces || b.prematureLossThb - a.prematureLossThb || b.lostValueThb - a.lostValueThb)
       .slice(0, 10)
       .map(item => {
         const topReason = Array.from(item.reasons.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
         return { ...item, topReason };
       });
-  }, [topAnalyticsSourceRecords, partMasterMap, isEn]);
+  }, [scrapAnalyticsSourceRecords, partMasterMap, isEn]);
 
   // Top 10 Repair & Defect Reasons
   const top10DefectReasons = useMemo(() => {
@@ -857,6 +919,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   // ACTIONS: EXPORT CSV & PRINT PDF & FILTER HELPERS
   // -------------------------------------------------------------
   const handleSetPeriod = (periodType: CostPeriodFilter) => {
+    setScrapTopScope(periodType === 'ALL' ? 'ALL_TIME' : 'PERIOD');
     onFilterChange({
       ...filters,
       periodType,
@@ -866,6 +929,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
   const handleResetFilters = () => {
     const now = new Date();
+    setScrapTopScope('ALL_TIME');
     onFilterChange({
       periodType: 'MONTHLY',
       year: now.getFullYear(),
@@ -906,6 +970,40 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
   const handleExportReportPDF = () => {
     try {
+      const shouldFallbackTopScrap =
+        top10ScrappedParts.length === 0 && savingSummary.allTimeScrapJobs > 0;
+      const pdfTopScrapped = shouldFallbackTopScrap
+        ? (() => {
+            const map = new Map<
+              string,
+              { partName: string; scrapJobs: number; scrapPieces: number; lostValueThb: number; prematureLossThb: number }
+            >();
+            lineFilteredRecords.forEach(rec => {
+              if (resolveUnifiedStatusKey(rec) !== 'SCRAP') return;
+              const partName = (rec.partName || rec.partCode || 'Unknown Part').trim();
+              const partCode = (rec.partCode || '').trim();
+              const mapKey = partName.toUpperCase();
+              const pm = partMasterMap.get(partCode) || partMasterMap.get(mapKey);
+              const fin = extractRecordFinancials(rec, pm);
+              const cur = map.get(mapKey) || {
+                partName,
+                scrapJobs: 0,
+                scrapPieces: 0,
+                lostValueThb: 0,
+                prematureLossThb: 0
+              };
+              cur.scrapJobs += 1;
+              cur.scrapPieces += fin.qty;
+              cur.lostValueThb += fin.scrapValuation.replacementCostThb;
+              cur.prematureLossThb += fin.scrapValuation.prematureScrapLossThb;
+              map.set(mapKey, cur);
+            });
+            return Array.from(map.values())
+              .sort((a, b) => b.scrapJobs - a.scrapJobs || b.scrapPieces - a.scrapPieces || b.prematureLossThb - a.prematureLossThb || b.lostValueThb - a.lostValueThb)
+              .slice(0, 10);
+          })()
+        : top10ScrappedParts;
+
       const filename = exportManagementReportPDF({
         lang: isEn ? 'EN' : 'TH',
         kpi: {
@@ -929,7 +1027,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           scrapJobs: savingSummary.scrapJobs,
           scrapPieces: savingSummary.scrapPieces,
           scrapRatePct: savingSummary.scrapRatePct,
-          scrapNewValueLoss: savingSummary.scrapNewValueLoss
+          scrapNewValueLoss: savingSummary.scrapNewValueLoss,
+          scrapPrematureLoss: savingSummary.scrapPrematureLoss,
+          allTimeScrapJobs: savingSummary.allTimeScrapJobs,
+          allTimeScrapPieces: savingSummary.allTimeScrapPieces,
+          allTimeScrapLoss: savingSummary.allTimeScrapLoss,
+          allTimePrematureScrapLoss: savingSummary.allTimePrematureScrapLoss
         },
         status: {
           queueTotalJobs: realtimeQueueSummary.totalJobs,
@@ -951,7 +1054,8 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         })),
         lines: lineQuickChips,
         topRepaired: top10RepairedParts,
-        topScrapped: top10ScrappedParts,
+        topScrapped: pdfTopScrapped,
+        topScrappedIsAllTime: scrapTopScope === 'ALL_TIME' || shouldFallbackTopScrap,
         topReasons: top10DefectReasons
       });
       setExportNotice(
@@ -987,18 +1091,18 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   ];
 
   const renderCoreDashboard = () => (
-    <div className="flex-1 min-h-0 flex flex-col gap-2">
+    <div className="flex-1 min-h-0 flex flex-col gap-1.5">
       {/* TIER 1: REAL-TIME QUEUE (7 STATUSES) & STOCK POOL */}
-      <div className="shrink-0 grid grid-cols-1 xl:grid-cols-12 gap-2">
+      <div className="shrink-0 grid grid-cols-1 xl:grid-cols-12 gap-1.5">
         {/* Real-time 7-Status Queue Monitor */}
-        <div className="xl:col-span-8 bg-[#0b101b] border border-white/10 rounded-xl px-2.5 py-2">
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <div className="flex items-center gap-2 text-[11px] text-slate-300">
-              <span className="font-bold text-white">
+        <div className="xl:col-span-8 bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0">
+              <span className="font-bold text-white whitespace-nowrap">
                 {isEn ? 'Real-Time Grinding Queue Status' : 'สถานะคิวงานเจียร Real-Time'}
               </span>
               <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-slate-400">
+              <span className="font-mono tabular-nums text-slate-400 truncate">
                 {isEn
                   ? `${realtimeQueueSummary.totalJobs} Total Jobs (${realtimeQueueSummary.totalActivePieces.toLocaleString()} Active EA)`
                   : `ทั้งหมด ${realtimeQueueSummary.totalJobs} คิว (${realtimeQueueSummary.totalActivePieces.toLocaleString()} EA คงค้าง)`}
@@ -1012,10 +1116,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                   filters.lineId !== 'ALL' ? (filters.lineId as ProductionLineId) : undefined
                 )
               }
-              className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>{isEn ? 'Open Queue Schedule' : 'เปิดตารางคิวงาน'}</span>
-              <ArrowUpRight className="w-3 h-3" />
+              <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -1033,14 +1137,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                       tile.key
                     )
                   }
-                  className={`text-left bg-[#080c15] hover:bg-white/[0.04] border ${tile.borderClass} rounded-lg px-2 py-1.5 transition-colors cursor-pointer`}
+                  className={`text-left bg-[#080c15] hover:bg-white/[0.04] border ${tile.borderClass} rounded-lg px-2 py-1 transition-colors cursor-pointer`}
                 >
-                  <div className="text-[10px] text-slate-400 truncate">{tile.label}</div>
+                  <div className="text-[11px] text-slate-300 truncate">{tile.label}</div>
                   <div className="flex items-baseline justify-between gap-1 mt-0.5">
-                    <span className={`text-lg font-bold font-mono tabular-nums leading-none ${tile.accentText}`}>
+                    <span className={`text-xl font-bold font-mono tabular-nums leading-none ${tile.accentText}`}>
                       {stat.jobs}
                     </span>
-                    <span className="text-[10px] text-slate-500 font-mono tabular-nums">
+                    <span className="text-[10.5px] text-slate-400 font-mono tabular-nums">
                       {stat.pieces.toLocaleString()} EA
                     </span>
                   </div>
@@ -1051,63 +1155,66 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         </div>
 
         {/* Real-time Stock Part Repair Pool */}
-        <div className="xl:col-span-4 bg-[#0b101b] border border-white/10 rounded-xl px-2.5 py-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="font-bold text-white">
+        <div className="xl:col-span-4 bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex items-center gap-2 text-xs min-w-0">
+              <span className="font-bold text-white truncate">
                 {isEn ? 'Spare Part Repair Stock' : 'สต็อกอะไหล่หมุนเวียนงานซ่อม'}
               </span>
               <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="text-slate-400 font-mono tabular-nums">
+              <span className="text-slate-400 font-mono tabular-nums whitespace-nowrap">
                 {isEn ? `${partMasters.length} Parts` : `${partMasters.length} พาร์ท`}
               </span>
             </div>
             <button
               type="button"
-              onClick={() => onNavigateToTab('tooling-specs')}
-              className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => onNavigateToTab('tooling-specs', undefined, 'stock')}
+              className="text-xs font-medium text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>{isEn ? 'Manage Stock' : 'จัดการสต็อก'}</span>
-              <ArrowUpRight className="w-3 h-3" />
+              <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="grid grid-cols-4 gap-1.5">
-            <div className="bg-[#080c15] border border-emerald-500/30 rounded-lg px-2 py-1.5">
-              <div className="text-[10px] text-slate-400 truncate">
-                {isEn ? 'Ready to Issue' : 'พร้อมเบิก'}
+            <div className="bg-[#080c15] border border-emerald-500/30 rounded-lg px-2 py-1">
+              <div className="text-[11px] text-slate-300 truncate">
+                {isEn ? 'Ready' : 'พร้อมเบิก'}
               </div>
-              <div className="flex items-baseline gap-1.5 mt-0.5">
-                <span className="text-sm font-bold font-mono tabular-nums text-emerald-300 leading-tight">
+              <div className="flex items-baseline gap-1 mt-0.5">
+                <span className="text-lg font-bold font-mono tabular-nums text-emerald-300 leading-none">
                   {stockPoolSummary.readyToUseTotal.toLocaleString()}
                 </span>
                 {stockPoolSummary.issuedTotal > 0 && (
-                  <span className="text-[9px] font-mono tabular-nums text-amber-300/80 truncate">
-                    {isEn ? `· Iss ${stockPoolSummary.issuedTotal}` : `· เบิก ${stockPoolSummary.issuedTotal}`}
+                  <span className="text-[10px] font-mono tabular-nums text-amber-300/90 truncate">
+                    {isEn ? `·${stockPoolSummary.issuedTotal}` : `·${stockPoolSummary.issuedTotal}`}
                   </span>
                 )}
               </div>
             </div>
-            <div className="bg-[#080c15] border border-purple-500/30 rounded-lg px-2 py-1.5">
-              <div className="text-[10px] text-slate-400 truncate">{isEn ? 'Grinding' : 'กำลังเจียร'}</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-purple-300 leading-tight mt-0.5">
+            <div className="bg-[#080c15] border border-purple-500/30 rounded-lg px-2 py-1">
+              <div className="text-[11px] text-slate-300 truncate">{isEn ? 'Grinding' : 'กำลังเจียร'}</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-purple-300 leading-none mt-0.5">
                 {stockPoolSummary.inProcessTotal.toLocaleString()}
               </div>
             </div>
-            <div className="bg-[#080c15] border border-amber-500/30 rounded-lg px-2 py-1.5">
-              <div className="text-[10px] text-slate-400 truncate">{isEn ? 'Awaiting Repair' : 'รอซ่อม'}</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-amber-300 leading-tight mt-0.5">
+            <div className="bg-[#080c15] border border-amber-500/30 rounded-lg px-2 py-1">
+              <div className="text-[11px] text-slate-300 truncate">{isEn ? 'Awaiting' : 'รอซ่อม'}</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-amber-300 leading-none mt-0.5">
                 {stockPoolSummary.awaitingTotal.toLocaleString()}
               </div>
             </div>
-            <div className="bg-[#080c15] border border-white/10 rounded-lg px-2 py-1.5">
-              <div className="text-[10px] text-slate-400 truncate">{isEn ? 'Below Safety' : 'ต่ำกว่าเกณฑ์'}</div>
+            <div className="bg-[#080c15] border border-white/10 rounded-lg px-2 py-1">
+              <div className="text-[11px] text-slate-300 truncate">{isEn ? 'Low Stock' : 'ต่ำกว่าเกณฑ์'}</div>
               <div
-                className={`text-sm font-bold font-mono tabular-nums leading-tight mt-0.5 ${
+                className={`text-lg font-bold font-mono tabular-nums leading-none mt-0.5 ${
                   stockPoolSummary.lowStockCount > 0 ? 'text-rose-400' : 'text-slate-200'
                 }`}
               >
-                {isEn ? `${stockPoolSummary.lowStockCount} Parts` : `${stockPoolSummary.lowStockCount} พาร์ท`}
+                {stockPoolSummary.lowStockCount}
+                <span className="text-[10.5px] font-normal text-slate-400 ml-1">
+                  {isEn ? 'parts' : 'พาร์ท'}
+                </span>
               </div>
             </div>
           </div>
@@ -1115,43 +1222,43 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       </div>
 
       {/* TIER 2: COST SAVING HERO METRICS (FROM UNIFIED REPAIR LOGS) */}
-      <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+      <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
         <div className="bg-[#0b101b] border border-emerald-500/35 rounded-xl px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span className="font-semibold text-emerald-300">
+          <div className="flex items-center justify-between text-xs text-slate-300">
+            <span className="font-semibold text-emerald-300 truncate">
               {isEn ? 'Net Cost Saving' : 'ยอดเงินที่ Saving ได้สุทธิ'}
             </span>
-            <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
           </div>
           <div className="flex items-baseline justify-between gap-2 mt-1">
-            <div className="text-xl font-bold text-white font-mono tabular-nums tracking-tight leading-none">
+            <div className="text-2xl font-bold text-white font-mono tabular-nums tracking-tight leading-none">
               ฿{Math.round(savingSummary.totalNetSaving).toLocaleString()}
             </div>
-            <div className="text-base font-bold text-emerald-400 font-mono tabular-nums leading-none">
+            <div className="text-lg font-bold text-emerald-400 font-mono tabular-nums leading-none">
               {savingSummary.savingPct.toFixed(1)}%
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-mono tabular-nums">
-            <span>
+          <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-between gap-2 font-mono tabular-nums">
+            <span className="truncate">
               {isEn
-                ? `Done / QC: ฿${Math.round(savingSummary.realizedNetSaving).toLocaleString()}`
-                : `ซ่อมเสร็จ/รอ QC: ฿${Math.round(savingSummary.realizedNetSaving).toLocaleString()}`}
+                ? `Done/QC: ฿${Math.round(savingSummary.realizedNetSaving).toLocaleString()}`
+                : `เสร็จ/รอ QC: ฿${Math.round(savingSummary.realizedNetSaving).toLocaleString()}`}
             </span>
-            <span>{isEn ? `${savingSummary.validJobs} Jobs` : `${savingSummary.validJobs} ใบงาน`}</span>
+            <span className="whitespace-nowrap">{isEn ? `${savingSummary.validJobs} Jobs` : `${savingSummary.validJobs} ใบงาน`}</span>
           </div>
         </div>
 
         <div className="bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span className="font-semibold text-cyan-300">
+          <div className="flex items-center justify-between text-xs text-slate-300">
+            <span className="font-semibold text-cyan-300 truncate">
               {isEn ? 'New Purchase Cost Avoided' : 'มูลค่าซื้อชิ้นใหม่ที่ทดแทนได้'}
             </span>
-            <DollarSign className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <DollarSign className="w-4 h-4 text-cyan-400 shrink-0" />
           </div>
-          <div className="text-xl font-bold text-white font-mono tabular-nums tracking-tight mt-1 leading-none">
+          <div className="text-2xl font-bold text-white font-mono tabular-nums tracking-tight mt-1 leading-none">
             ฿{Math.round(savingSummary.totalNewPurchaseAvoided).toLocaleString()}
           </div>
-          <div className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums truncate">
+          <div className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums truncate">
             {isEn
               ? `${periodScopeDescription} · ${savingSummary.validPieces.toLocaleString()} Pcs Reused`
               : `${periodScopeDescription} · ${savingSummary.validPieces.toLocaleString()} ชิ้นซ่อมใช้ต่อ`}
@@ -1159,54 +1266,156 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         </div>
 
         <div className="bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span className="font-semibold text-amber-300">
+          <div className="flex items-center justify-between text-xs text-slate-300">
+            <span className="font-semibold text-amber-300 truncate">
               {isEn ? 'Actual Regrind Repair Cost' : 'ต้นทุนงานซ่อมเจียรจริง'}
             </span>
-            <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Wrench className="w-4 h-4 text-amber-400 shrink-0" />
           </div>
           <div className="flex items-baseline justify-between gap-2 mt-1">
-            <div className="text-xl font-bold text-white font-mono tabular-nums tracking-tight leading-none">
+            <div className="text-2xl font-bold text-white font-mono tabular-nums tracking-tight leading-none">
               ฿{Math.round(savingSummary.totalRepairCost).toLocaleString()}
             </div>
-            <div className="text-xs font-semibold text-amber-300 font-mono tabular-nums leading-none">
+            <div className="text-xs font-semibold text-amber-300 font-mono tabular-nums leading-none whitespace-nowrap">
               {isEn
-                ? `${savingSummary.repairCostPct.toFixed(1)}% of New Cost`
+                ? `${savingSummary.repairCostPct.toFixed(1)}% of New`
                 : `${savingSummary.repairCostPct.toFixed(1)}% ของราคาใหม่`}
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
-            {isEn ? 'Based on actual labor & machine logs' : 'อ้างอิงค่าแรง + อะไหล่/ต้นทุนเครื่องจาก Log จริง'}
+          <div className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums truncate">
+            {isEn ? 'Actual labor & machine logs' : 'อ้างอิงค่าแรง + อะไหล่/ต้นทุนเครื่องจริง'}
           </div>
         </div>
 
-        <div className="bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span className="font-semibold text-rose-300">
-              {isEn ? 'Job Volume & Scrap Rate' : 'ปริมาณงานซ่อม & อัตราคัดทิ้ง'}
-            </span>
-            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-          </div>
-          <div className="flex items-baseline justify-between gap-2 mt-1">
-            <div className="text-xl font-bold text-white font-mono tabular-nums tracking-tight leading-none">
-              {savingSummary.totalLogs}{' '}
-              <span className="text-[11px] font-normal text-slate-400">{isEn ? 'Jobs' : 'ใบงาน'}</span>
+        {(() => {
+          const formatScrapThb = (val: number) => {
+            const rounded = Number((val || 0).toFixed(2));
+            return rounded.toLocaleString(undefined, {
+              minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2,
+              maximumFractionDigits: 2
+            });
+          };
+
+          const hasPeriodScrap = savingSummary.scrapJobs > 0;
+          const hasAllTimeScrap = savingSummary.allTimeScrapJobs > 0;
+          const isFallbackAllTime = !hasPeriodScrap && hasAllTimeScrap;
+
+          const displayScrapJobs = hasPeriodScrap
+            ? savingSummary.scrapJobs
+            : savingSummary.allTimeScrapJobs;
+          const displayScrapPieces = hasPeriodScrap
+            ? savingSummary.scrapPieces
+            : savingSummary.allTimeScrapPieces;
+          const displayPrematureLoss = hasPeriodScrap
+            ? savingSummary.scrapPrematureLoss
+            : savingSummary.allTimePrematureScrapLoss;
+          const displayReplacementCost = hasPeriodScrap
+            ? savingSummary.scrapNewValueLoss
+            : savingSummary.allTimeScrapLoss;
+          const hasAnyScrap = displayScrapJobs > 0;
+          const isNormalEolOnly = hasAnyScrap && displayPrematureLoss <= 0 && displayReplacementCost > 0;
+
+          const scopeBadgeText = isFallbackAllTime
+            ? (isEn ? 'All Time' : 'สะสมทั้งหมด')
+            : filters.periodType === 'ALL'
+            ? (isEn ? 'All Time' : 'สะสมทั้งหมด')
+            : periodScopeDescription;
+
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() =>
+                onNavigateToTab(
+                  'unified-logs-view',
+                  filters.lineId !== 'ALL' ? (filters.lineId as ProductionLineId) : undefined,
+                  'SCRAP'
+                )
+              }
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onNavigateToTab(
+                    'unified-logs-view',
+                    filters.lineId !== 'ALL' ? (filters.lineId as ProductionLineId) : undefined,
+                    'SCRAP'
+                  );
+                }
+              }}
+              className={`text-left bg-[#0b101b] hover:bg-rose-950/20 border rounded-xl px-3 py-2 transition-colors cursor-pointer ${
+                hasAnyScrap ? 'border-rose-500/45' : 'border-white/10 hover:border-rose-500/35'
+              }`}
+              title={
+                hasAnyScrap
+                  ? isEn
+                    ? `Premature Loss: ฿${formatScrapThb(displayPrematureLoss)} | Replacement Cost: ฿${formatScrapThb(displayReplacementCost)} | ${displayScrapJobs} items (${displayScrapPieces} pcs) — Click to view Scrap History`
+                    : `สูญเสียก่อนครบอายุ: ฿${formatScrapThb(displayPrematureLoss)} | งบซื้อใหม่ทดแทน: ฿${formatScrapThb(displayReplacementCost)} | ${displayScrapJobs} รายการ (${displayScrapPieces} ชิ้น) — คลิกเพื่อดูประวัติงานคัดทิ้ง`
+                  : isEn
+                  ? 'Click to view scrapped records in History'
+                  : 'คลิกเพื่อดูรายการงานคัดทิ้งทั้งหมดในประวัติ'
+              }
+            >
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span className="font-semibold text-rose-300 truncate">
+                  {isEn ? 'Scrapped Jobs & Loss' : 'งานคัดทิ้ง & มูลค่าคัดทิ้ง'}
+                </span>
+                <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+              </div>
+
+              <div className="flex items-baseline justify-between gap-2 mt-1">
+                <div
+                  className={`text-2xl font-bold font-mono tabular-nums tracking-tight leading-none ${
+                    displayPrematureLoss > 0
+                      ? 'text-rose-400'
+                      : isNormalEolOnly
+                      ? 'text-amber-300'
+                      : 'text-white'
+                  }`}
+                >
+                  ฿{formatScrapThb(displayPrematureLoss)}
+                </div>
+                {hasAnyScrap && (
+                  <div
+                    className={`text-lg font-bold font-mono tabular-nums leading-none whitespace-nowrap ${
+                      displayPrematureLoss > 0 ? 'text-rose-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {isEn
+                      ? `${displayScrapJobs} ${displayScrapJobs === 1 ? 'Item' : 'Items'}`
+                      : `${displayScrapJobs} รายการ`}
+                  </div>
+                )}
+              </div>
+
+              <div className="text-[11px] text-slate-400 mt-1 flex items-center justify-between gap-2 font-mono tabular-nums">
+                {hasAnyScrap ? (
+                  <>
+                    <span className="truncate">
+                      {isNormalEolOnly
+                        ? isEn
+                          ? `New ฿${formatScrapThb(displayReplacementCost)} · Normal EOL`
+                          : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ครบอายุปกติ`
+                        : isEn
+                        ? `New ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} pcs`
+                        : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} ชิ้น`}
+                    </span>
+                    <span
+                      className={`whitespace-nowrap shrink-0 ${
+                        isFallbackAllTime ? 'text-rose-300 font-medium' : 'text-slate-400'
+                      }`}
+                    >
+                      {scopeBadgeText}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-500 truncate">
+                    {isEn ? 'No scrap records' : 'ไม่มีรายการคัดทิ้ง'}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="text-xs font-semibold text-rose-400 font-mono tabular-nums leading-none">
-              {isEn
-                ? `Scrap ${savingSummary.scrapJobs} (${savingSummary.scrapRatePct.toFixed(1)}%)`
-                : `คัดทิ้ง ${savingSummary.scrapJobs} (${savingSummary.scrapRatePct.toFixed(1)}%)`}
-            </div>
-          </div>
-          <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between font-mono tabular-nums">
-            <span>
-              {isEn
-                ? `Scrap Loss: ฿${Math.round(savingSummary.scrapNewValueLoss).toLocaleString()}`
-                : `มูลค่าคัดทิ้ง: ฿${Math.round(savingSummary.scrapNewValueLoss).toLocaleString()}`}
-            </span>
-            <span>{isEn ? `${savingSummary.scrapPieces} pcs` : `${savingSummary.scrapPieces} ชิ้น`}</span>
-          </div>
-        </div>
+          );
+        })()}
       </div>
 
       {/* Empty Period Hint Banner */}
@@ -1244,9 +1453,9 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       )}
 
       {/* TIER 3: FULL-WIDTH PERIOD COMPARISON + CUMULATIVE SAVINGS TREND (RECHARTS LINECHART) */}
-      <div className="flex-[1.15] min-h-[210px] bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2 flex flex-col">
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 mb-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className="flex-[1.15] min-h-[210px] lg:min-h-0 bg-[#0b101b] border border-white/10 rounded-xl px-3 py-1.5 flex flex-col">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <h2 className="font-bold text-white">
               {isEn
                 ? `Savings & Cumulative Trend (${periodScopeDescription})`
@@ -1254,7 +1463,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             </h2>
             <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
             {/* Interactive Per-Line Summary Chips */}
-            <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-1 text-[11px] font-mono tabular-nums">
               {lineQuickChips.map(chip => {
                 const isSelected = filters.lineId === chip.lineId;
                 return (
@@ -1281,12 +1490,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setShowChartDataLabels(prev => !prev)}
               aria-pressed={showChartDataLabels}
-              className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                 showChartDataLabels
                   ? 'bg-cyan-500 text-slate-950 border-cyan-400 font-bold'
                   : 'bg-slate-900 text-slate-300 border-white/10 hover:text-white hover:border-cyan-400/50'
@@ -1360,13 +1569,13 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     chartViewMode === 'SPLIT' ? 'lg:col-span-6' : 'lg:col-span-12'
                   } h-full min-h-[160px] lg:min-h-0 bg-[#080c15] border border-white/10 rounded-lg px-2 py-1.5 flex flex-col`}
                 >
-                  <div className="shrink-0 flex items-center justify-between text-[10.5px] mb-0.5 px-1">
+                  <div className="shrink-0 flex items-center justify-between text-xs mb-0.5 px-1">
                     <span className="font-semibold text-slate-200 truncate">
                       {isEn
                         ? 'New Cost Avoided vs. Net Saving vs. Repair Cost'
                         : 'เปรียบเทียบมูลค่าซื้อใหม่ / ยอดประหยัด / ต้นทุนซ่อม'}
                       {filters.periodType === 'DAILY' && (
-                        <span className="ml-1.5 font-mono text-[10px] text-cyan-400">
+                        <span className="ml-1.5 font-mono text-[11px] text-cyan-400">
                           {dailyHasNightShift
                             ? isEn
                               ? '(08:00–07:00 · 24h Shift)'
@@ -1375,12 +1584,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                         </span>
                       )}
                       {filters.periodType === 'WEEKLY' && trendChartData.length > 0 && (
-                        <span className="ml-1.5 font-mono text-[10px] text-cyan-400">
+                        <span className="ml-1.5 font-mono text-[11px] text-cyan-400">
                           ({trendChartData[0].label}–{trendChartData[trendChartData.length - 1].label})
                         </span>
                       )}
                     </span>
-                    <span className="font-mono tabular-nums text-cyan-300 shrink-0">
+                    <span className="font-mono tabular-nums font-semibold text-cyan-300 shrink-0">
                       Saving {savingSummary.savingPct.toFixed(1)}%
                     </span>
                   </div>
@@ -1388,14 +1597,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     <ResponsiveContainer width="100%" height="100%">
                       <ComposedChart
                         data={trendChartData}
-                        margin={{ top: showChartDataLabels ? 20 : 4, right: 6, left: -12, bottom: 0 }}
+                        margin={{ top: showChartDataLabels ? 22 : 6, right: 6, left: -10, bottom: 0 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" vertical={false} />
-                        <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} tickLine={false} />
+                        <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} tickLine={false} />
                         <YAxis
                           yAxisId="left"
                           stroke="#94a3b8"
-                          fontSize={10}
+                          fontSize={11}
                           tickLine={false}
                           tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
                         />
@@ -1403,7 +1612,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           yAxisId="right"
                           orientation="right"
                           stroke="#38bdf8"
-                          fontSize={10}
+                          fontSize={11}
                           tickLine={false}
                           domain={[0, 100]}
                           tickFormatter={(v: number) => `${v}%`}
@@ -1413,7 +1622,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                             backgroundColor: '#090d16',
                             borderColor: 'rgba(255,255,255,0.12)',
                             borderRadius: '0.5rem',
-                            fontSize: '11px',
+                            fontSize: '12px',
                             color: '#f8fafc'
                           }}
                           labelFormatter={(label, payload) => payload?.[0]?.payload?.tooltipLabel || label}
@@ -1422,7 +1631,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                             return [`฿${Number(value).toLocaleString()}`, name];
                           }}
                         />
-                        <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '2px' }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '2px' }} />
                         <Bar
                           yAxisId="left"
                           dataKey="avoided"
@@ -1457,7 +1666,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                                     stroke="#080c15"
                                     strokeWidth={3}
                                     paintOrder="stroke"
-                                    fontSize={9}
+                                    fontSize={10.5}
                                     fontWeight={700}
                                     className="font-mono tabular-nums pointer-events-none"
                                   >
@@ -1483,7 +1692,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           name="Saving %"
                           stroke="#38bdf8"
                           strokeWidth={2}
-                          dot={{ r: 2, fill: '#38bdf8' }}
+                          dot={{ r: 2.5, fill: '#38bdf8' }}
                         >
                           {showChartDataLabels && (
                             <LabelList
@@ -1494,7 +1703,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                                 if (!pt || pt.count <= 0) return null;
                                 const cx = Number(props.x || 0);
                                 const rawY = Number(props.y || 0);
-                                const cy = rawY < 18 ? rawY + 13 : rawY - 7;
+                                const cy = rawY < 18 ? rawY + 14 : rawY - 8;
                                 return (
                                   <text
                                     x={cx}
@@ -1504,7 +1713,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                                     stroke="#080c15"
                                     strokeWidth={3}
                                     paintOrder="stroke"
-                                    fontSize={8.5}
+                                    fontSize={10}
                                     fontWeight={700}
                                     className="font-mono tabular-nums pointer-events-none"
                                   >
@@ -1527,18 +1736,18 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     chartViewMode === 'SPLIT' ? 'lg:col-span-6' : 'lg:col-span-12'
                   } h-full min-h-[160px] lg:min-h-0 bg-[#080c15] border border-emerald-500/25 rounded-lg px-2 py-1.5 flex flex-col`}
                 >
-                  <div className="shrink-0 flex items-center justify-between text-[10.5px] mb-0.5 px-1">
+                  <div className="shrink-0 flex items-center justify-between text-xs mb-0.5 px-1">
                     <span className="font-semibold text-emerald-300 truncate">
                       {isEn
                         ? 'Cumulative Cost Savings Trend'
                         : 'กราฟเส้นแนวโน้มยอดประหยัดสะสม (Cumulative Savings Trend)'}
                       {filters.periodType === 'DAILY' && (
-                        <span className="ml-1.5 font-mono text-[10px] text-emerald-400/80">
+                        <span className="ml-1.5 font-mono text-[11px] text-emerald-400/80">
                           {dailyHasNightShift ? '(08:00–07:00 · 24h)' : '(08:00–20:00)'}
                         </span>
                       )}
                       {filters.periodType === 'WEEKLY' && trendChartData.length > 0 && (
-                        <span className="ml-1.5 font-mono text-[10px] text-emerald-400/80">
+                        <span className="ml-1.5 font-mono text-[11px] text-emerald-400/80">
                           ({trendChartData[0].label}–{trendChartData[trendChartData.length - 1].label})
                         </span>
                       )}
@@ -1553,13 +1762,13 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
                         data={trendChartData}
-                        margin={{ top: showChartDataLabels ? 20 : 4, right: 14, left: -8, bottom: 0 }}
+                        margin={{ top: showChartDataLabels ? 22 : 6, right: 14, left: -6, bottom: 0 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" vertical={false} />
-                        <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} tickLine={false} />
+                        <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} tickLine={false} />
                         <YAxis
                           stroke="#94a3b8"
-                          fontSize={10}
+                          fontSize={11}
                           tickLine={false}
                           tickFormatter={(v: number) =>
                             v >= 1000000
@@ -1574,13 +1783,13 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                             backgroundColor: '#090d16',
                             borderColor: 'rgba(16,185,129,0.35)',
                             borderRadius: '0.5rem',
-                            fontSize: '11px',
+                            fontSize: '12px',
                             color: '#f8fafc'
                           }}
                           labelFormatter={(label, payload) => payload?.[0]?.payload?.tooltipLabel || label}
                           formatter={(value: any, name: string) => [`฿${Number(value).toLocaleString()}`, name]}
                         />
-                        <Legend wrapperStyle={{ fontSize: '10px', paddingTop: '2px' }} />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '2px' }} />
                         <Line
                           type="monotone"
                           dataKey="cumulativeSaving"
@@ -1599,7 +1808,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                                 if (!pt || pt.count <= 0) return null;
                                 const cx = Number(props.x || 0);
                                 const rawY = Number(props.y || 0);
-                                const cy = rawY < 18 ? rawY + 13 : rawY - 8;
+                                const cy = rawY < 18 ? rawY + 14 : rawY - 8;
                                 return (
                                   <text
                                     x={cx}
@@ -1609,7 +1818,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                                     stroke="#080c15"
                                     strokeWidth={3}
                                     paintOrder="stroke"
-                                    fontSize={9}
+                                    fontSize={10.5}
                                     fontWeight={700}
                                     className="font-mono tabular-nums pointer-events-none"
                                   >
@@ -1646,14 +1855,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       </div>
 
       {/* TIER 4: TOP 10 RANKINGS (COMPACT TOP 5 DEFAULT + EXPAND TO TOP 10) */}
-      <div className="flex-1 min-h-[210px] bg-[#0b101b] border border-white/10 rounded-xl px-3 py-2 flex flex-col">
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5 mb-2">
-          <div className="flex items-center gap-2 text-xs">
+      <div className="flex-1 min-h-[200px] lg:min-h-0 bg-[#0b101b] border border-white/10 rounded-xl px-3 py-1.5 flex flex-col">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1 mb-1.5">
+          <div className="flex items-center gap-2 text-[13px]">
             <h2 className="font-bold text-white">
               {isEn ? 'Top 10 Analytics from Live Repair Logs' : 'จัดอันดับ Top 10 จากประวัติงานซ่อมจริง'}
             </h2>
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-xs text-slate-400">
               {topDisplayLimit === 5
                 ? isEn
                   ? 'Compact Top 5'
@@ -1666,7 +1875,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Compact Top 5 vs Top 10 Switch */}
-            <div className="flex items-center gap-0.5 p-0.5 bg-slate-900 border border-white/10 rounded-lg text-[10.5px]">
+            <div className="flex items-center gap-0.5 p-0.5 bg-slate-900 border border-white/10 rounded-lg text-[11px]">
               <button
                 type="button"
                 onClick={() => setTopDisplayLimit(5)}
@@ -1688,10 +1897,13 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             </div>
 
             {/* Period vs All-Time Switch */}
-            <div className="flex items-center gap-0.5 p-0.5 bg-slate-900 border border-white/10 rounded-lg text-[10.5px]">
+            <div className="flex items-center gap-0.5 p-0.5 bg-slate-900 border border-white/10 rounded-lg text-[11px]">
               <button
                 type="button"
-                onClick={() => setTopListScope('PERIOD')}
+                onClick={() => {
+                  setTopListScope('PERIOD');
+                  setScrapTopScope('PERIOD');
+                }}
                 className={`px-2 py-0.5 rounded font-medium cursor-pointer whitespace-nowrap ${
                   topListScope === 'PERIOD' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'
                 }`}
@@ -1700,7 +1912,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setTopListScope('ALL_TIME')}
+                onClick={() => {
+                  setTopListScope('ALL_TIME');
+                  setScrapTopScope('ALL_TIME');
+                }}
                 className={`px-2 py-0.5 rounded font-medium cursor-pointer whitespace-nowrap ${
                   topListScope === 'ALL_TIME' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'
                 }`}
@@ -1711,14 +1926,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-2.5">
           {/* 1. Top 10 Frequently Repaired Parts (Shows Top 5 default) */}
           <div className="min-h-0 flex flex-col">
             <div className="shrink-0 flex items-center justify-between mb-1">
-              <h3 className="text-[11px] font-bold text-cyan-300">
+              <h3 className="text-xs font-bold text-cyan-300">
                 {isEn ? 'Most Repaired Parts (Top 10)' : 'ชิ้นงานที่ซ่อมบ่อยที่สุด (Top 10)'}
               </h3>
-              <span className="text-[10px] font-mono tabular-nums text-slate-400">
+              <span className="text-[11px] font-mono tabular-nums text-slate-400">
                 {isEn
                   ? `Showing ${visibleRepairedParts.length}/${top10RepairedParts.length}`
                   : `แสดง ${visibleRepairedParts.length}/${top10RepairedParts.length}`}
@@ -1735,22 +1950,22 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                   const maxJobs = top10RepairedParts[0]?.jobs || 1;
                   const barPct = Math.round((item.jobs / maxJobs) * 100);
                   return (
-                    <div key={item.key} className="px-2 py-1.5 hover:bg-white/[0.03] transition-colors">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div key={item.key} className="px-2.5 py-1.5 hover:bg-white/[0.03] transition-colors">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-mono tabular-nums text-slate-400 w-5 shrink-0">#{idx + 1}</span>
                           <span className="font-semibold text-white truncate" title={`${item.partName} (${item.partCode})`}>
                             {item.partName}
                           </span>
                         </div>
-                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[10.5px]">
+                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[11.5px]">
                           <span className="font-bold text-cyan-300">
                             {isEn ? `${item.jobs} jobs (${item.pieces} pcs)` : `${item.jobs} ครั้ง (${item.pieces} ชิ้น)`}
                           </span>
                           <span className="text-emerald-400">฿{Math.round(item.totalSaving).toLocaleString()}</span>
                         </div>
                       </div>
-                      <div className="mt-1 h-1 w-full bg-slate-900 rounded-full overflow-hidden">
+                      <div className="mt-1 h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
                         <div className="h-full bg-cyan-400 rounded-full" style={{ width: `${barPct}%` }} />
                       </div>
                     </div>
@@ -1760,13 +1975,29 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             )}
           </div>
 
-          {/* 2. Top 10 Frequently Scrapped Parts (Shows Top 5 default) */}
+          {/* 2. Top 10 Frequently Scrapped Parts (Defaults to ALL_TIME independently, shows Top 5 default) */}
           <div className="min-h-0 flex flex-col">
-            <div className="shrink-0 flex items-center justify-between mb-1">
-              <h3 className="text-[11px] font-bold text-rose-300">
-                {isEn ? 'Most Scrapped Parts (Top 10)' : 'ชิ้นงานที่ทิ้งบ่อยที่สุด (Scrap Top 10)'}
-              </h3>
-              <span className="text-[10px] font-mono tabular-nums text-slate-400">
+            <div className="shrink-0 flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h3 className="text-xs font-bold text-rose-300 truncate">
+                  {isEn ? 'Most Scrapped Parts (Top 10)' : 'ชิ้นงานที่ทิ้งบ่อยที่สุด (Scrap Top 10)'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setScrapTopScope(prev => (prev === 'ALL_TIME' ? 'PERIOD' : 'ALL_TIME'))}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    scrapTopScope === 'ALL_TIME'
+                      ? 'bg-rose-500/20 text-rose-200 border-rose-500/40 hover:bg-rose-500/30'
+                      : 'bg-cyan-500/15 text-cyan-200 border-cyan-500/35 hover:bg-cyan-500/25'
+                  }`}
+                  title={isEn ? 'Click to toggle All-Time vs Selected Period' : 'คลิกเพื่อสลับระหว่างสะสมทั้งหมด กับช่วงเวลาที่เลือก'}
+                >
+                  {scrapTopScope === 'ALL_TIME'
+                    ? (isEn ? 'All Time' : 'สะสมทั้งหมด')
+                    : (isEn ? 'Period' : 'ช่วงเวลาที่เลือก')}
+                </button>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
                 {isEn
                   ? `Showing ${visibleScrappedParts.length}/${top10ScrappedParts.length}`
                   : `แสดง ${visibleScrappedParts.length}/${top10ScrappedParts.length}`}
@@ -1776,11 +2007,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             {visibleScrappedParts.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-4 border border-dashed border-white/10 rounded-lg text-xs text-slate-500 text-center gap-1">
                 <span>{isEn ? 'No scrapped parts in selected period' : 'ไม่มีรายการคัดทิ้งในช่วงเวลาที่เลือก'}</span>
-                {topListScope === 'PERIOD' && (
+                {scrapTopScope === 'PERIOD' && (
                   <button
                     type="button"
-                    onClick={() => setTopListScope('ALL_TIME')}
-                    className="text-cyan-400 hover:text-cyan-300 text-[11px] cursor-pointer underline"
+                    onClick={() => setScrapTopScope('ALL_TIME')}
+                    className="text-cyan-400 hover:text-cyan-300 text-xs cursor-pointer underline"
                   >
                     {isEn ? 'View All-Time Scrap History' : 'ดูยอดคัดทิ้งสะสมทั้งหมด'}
                   </button>
@@ -1791,25 +2022,36 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                 {visibleScrappedParts.map((item, idx) => {
                   const maxScrap = top10ScrappedParts[0]?.scrapJobs || 1;
                   const barPct = Math.round((item.scrapJobs / maxScrap) * 100);
+                  const hasPremature = item.prematureLossThb > 0;
                   return (
-                    <div key={item.key} className="px-2 py-1.5 hover:bg-white/[0.03] transition-colors">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div
+                      key={item.key}
+                      className="px-2.5 py-1.5 hover:bg-white/[0.03] transition-colors"
+                      title={
+                        isEn
+                          ? `${item.partName} | Replacement: ฿${Math.round(item.lostValueThb).toLocaleString()} | Premature Loss: ฿${Math.round(item.prematureLossThb).toLocaleString()} | Top Reason: ${item.topReason}`
+                          : `${item.partName} | งบซื้อใหม่: ฿${Math.round(item.lostValueThb).toLocaleString()} | สูญเสียก่อนอายุ: ฿${Math.round(item.prematureLossThb).toLocaleString()} | สาเหตุหลัก: ${item.topReason}`
+                      }
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-mono tabular-nums text-slate-400 w-5 shrink-0">#{idx + 1}</span>
-                          <span className="font-semibold text-white truncate" title={`${item.partName} (${item.topReason})`}>
+                          <span className="font-semibold text-white truncate">
                             {item.partName}
                           </span>
                         </div>
-                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[10.5px]">
+                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[11.5px]">
                           <span className="font-bold text-rose-400">
                             {isEn
                               ? `${item.scrapJobs} jobs (${item.scrapPieces} pcs)`
                               : `${item.scrapJobs} ครั้ง (${item.scrapPieces} ชิ้น)`}
                           </span>
-                          <span className="text-slate-400">฿{Math.round(item.lostValueThb).toLocaleString()}</span>
+                          <span className={hasPremature ? 'text-rose-300 font-semibold' : 'text-amber-300'}>
+                            ฿{Math.round(hasPremature ? item.prematureLossThb : item.lostValueThb).toLocaleString()}
+                          </span>
                         </div>
                       </div>
-                      <div className="mt-1 h-1 w-full bg-slate-900 rounded-full overflow-hidden">
+                      <div className="mt-1 h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
                         <div className="h-full bg-rose-500 rounded-full" style={{ width: `${barPct}%` }} />
                       </div>
                     </div>
@@ -1822,10 +2064,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           {/* 3. Top 10 Repair & Defect Reasons (Shows Top 5 default) */}
           <div className="min-h-0 flex flex-col">
             <div className="shrink-0 flex items-center justify-between mb-1">
-              <h3 className="text-[11px] font-bold text-amber-300">
+              <h3 className="text-xs font-bold text-amber-300">
                 {isEn ? 'Common Defect Reasons (Top 10)' : 'สาเหตุการซ่อมที่พบบ่อย (Top 10)'}
               </h3>
-              <span className="text-[10px] font-mono tabular-nums text-slate-400">
+              <span className="text-[11px] font-mono tabular-nums text-slate-400">
                 {isEn
                   ? `Showing ${visibleDefectReasons.length}/${top10DefectReasons.length}`
                   : `แสดง ${visibleDefectReasons.length}/${top10DefectReasons.length}`}
@@ -1842,24 +2084,24 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                   const maxCount = top10DefectReasons[0]?.count || 1;
                   const barPct = Math.round((item.count / maxCount) * 100);
                   return (
-                    <div key={item.reasonCode} className="px-2 py-1.5 hover:bg-white/[0.03] transition-colors">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div key={item.reasonCode} className="px-2.5 py-1.5 hover:bg-white/[0.03] transition-colors">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-mono tabular-nums text-slate-400 w-5 shrink-0">#{idx + 1}</span>
                           <span className="font-semibold text-white truncate" title={item.label}>
                             {item.label}
                           </span>
                         </div>
-                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[10.5px]">
+                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[11.5px]">
                           <span className="font-bold text-amber-300">
                             {isEn
                               ? `${item.count} jobs (${item.pct.toFixed(1)}%)`
                               : `${item.count} ครั้ง (${item.pct.toFixed(1)}%)`}
                           </span>
-                          <span className="text-slate-400">฿{Math.round(item.repairCost).toLocaleString()}</span>
+                          <span className="text-slate-300">฿{Math.round(item.repairCost).toLocaleString()}</span>
                         </div>
                       </div>
-                      <div className="mt-1 h-1 w-full bg-slate-900 rounded-full overflow-hidden">
+                      <div className="mt-1 h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
                         <div className="h-full bg-amber-400 rounded-full" style={{ width: `${barPct}%` }} />
                       </div>
                     </div>
@@ -1875,7 +2117,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
   const renderFilterControls = () => (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center gap-0.5 p-0.5 bg-slate-950 border border-white/10 rounded-lg text-[11px]">
+      <div className="flex items-center gap-0.5 p-0.5 bg-slate-950 border border-white/10 rounded-lg text-xs">
         {(
           [
             { id: 'DAILY', label: isEn ? 'Daily' : 'รายวัน' },
@@ -1904,8 +2146,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         <input
           type="date"
           value={activeSelectedDate}
-          onChange={e => onFilterChange({ ...filters, selectedDate: e.target.value })}
-          className="h-7 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-[11px] focus:border-cyan-400 focus:outline-none"
+          onChange={e => {
+            setScrapTopScope('PERIOD');
+            onFilterChange({ ...filters, selectedDate: e.target.value });
+          }}
+          className="h-8 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-xs focus:border-cyan-400 focus:outline-none"
         />
       )}
 
@@ -1913,8 +2158,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         <div className="flex items-center gap-1.5">
           <select
             value={filters.month || 11}
-            onChange={e => onFilterChange({ ...filters, month: Number(e.target.value) })}
-            className="h-7 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-[11px] focus:border-cyan-400 focus:outline-none cursor-pointer"
+            onChange={e => {
+              setScrapTopScope('PERIOD');
+              onFilterChange({ ...filters, month: Number(e.target.value) });
+            }}
+            className="h-8 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-xs focus:border-cyan-400 focus:outline-none cursor-pointer"
           >
             {monthNamesShort.map((mName, idx) => (
               <option key={mName} value={idx + 1}>
@@ -1924,8 +2172,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           </select>
           <select
             value={filters.year}
-            onChange={e => onFilterChange({ ...filters, year: Number(e.target.value) })}
-            className="h-7 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-[11px] focus:border-cyan-400 focus:outline-none cursor-pointer"
+            onChange={e => {
+              setScrapTopScope('PERIOD');
+              onFilterChange({ ...filters, year: Number(e.target.value) });
+            }}
+            className="h-8 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-xs focus:border-cyan-400 focus:outline-none cursor-pointer"
           >
             {[2025, 2026, 2027].map(y => (
               <option key={y} value={y}>
@@ -1939,8 +2190,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       {filters.periodType === 'YEARLY' && (
         <select
           value={filters.year}
-          onChange={e => onFilterChange({ ...filters, year: Number(e.target.value) })}
-          className="h-7 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-[11px] focus:border-cyan-400 focus:outline-none cursor-pointer"
+          onChange={e => {
+            setScrapTopScope('PERIOD');
+            onFilterChange({ ...filters, year: Number(e.target.value) });
+          }}
+          className="h-8 px-2 bg-slate-950 border border-white/15 rounded-lg text-white font-mono text-xs focus:border-cyan-400 focus:outline-none cursor-pointer"
         >
           {[2025, 2026, 2027].map(y => (
             <option key={y} value={y}>
@@ -1953,7 +2207,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       <select
         value={filters.lineId}
         onChange={e => onFilterChange({ ...filters, lineId: e.target.value })}
-        className="h-7 px-2.5 bg-slate-950 border border-white/15 rounded-lg text-cyan-300 font-mono text-[11px] font-semibold focus:border-cyan-400 focus:outline-none cursor-pointer"
+        className="h-8 px-2.5 bg-slate-950 border border-white/15 rounded-lg text-cyan-300 font-mono text-xs font-semibold focus:border-cyan-400 focus:outline-none cursor-pointer"
       >
         <option value="ALL">{isEn ? 'All Lines (E1–E5)' : 'ทุกลายน์ (E1–E5)'}</option>
         {PRODUCTION_LINES.map(l => (
@@ -1968,7 +2222,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   return (
     <div
       ref={containerRef}
-      className="w-full lg:h-full lg:flex-1 lg:min-h-0 flex flex-col gap-2 font-sans text-white bg-[#060911] p-2 sm:p-2.5 rounded-2xl border border-white/10 relative lg:overflow-hidden"
+      className="w-full lg:h-full lg:flex-1 lg:min-h-0 flex flex-col gap-1.5 font-sans text-white bg-[#060911] p-2 rounded-2xl border border-white/10 relative lg:overflow-hidden"
     >
       {/* Toast Notification */}
       {exportNotice && (
@@ -1983,14 +2237,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         {renderFilterControls()}
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <span className="text-[11px] text-slate-400 font-mono tabular-nums mr-1 hidden xl:inline">
+          <span className="text-xs text-slate-400 font-mono tabular-nums mr-1 hidden xl:inline">
             {isEn ? `Updated ${lastRefreshTime}` : `อัปเดต ${lastRefreshTime}`}
           </span>
 
           <button
             type="button"
             onClick={enterFullscreenMode}
-            className="h-7 px-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 rounded-lg text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             title={isEn ? 'Enter Fullscreen View' : 'เปิดมุมมองเต็มจอ'}
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -2000,16 +2254,16 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           <button
             type="button"
             onClick={handleResetFilters}
-            className="h-7 px-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-white/10 rounded-lg text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-white/10 rounded-lg text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-3 h-3" />
+            <RefreshCw className="w-3.5 h-3.5" />
             <span>{isEn ? 'Reset' : 'รีเซ็ต'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleExportReportPDF}
-            className="h-7 px-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 px-3 bg-cyan-500 hover:bg-cyan-400 text-slate-950 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="Export summary report as PDF for management review"
           >
             <FileDown className="w-3.5 h-3.5" />

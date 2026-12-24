@@ -52,8 +52,10 @@ import {
   normalizeToMillion,
   millionToShots,
   getPartDefaultSpecs,
-  calculateRegrindMatrix
+  calculateRegrindMatrix,
+  extractNumericTokens
 } from '../utils/partMasterUtils';
+import { parseMaxRegrindCycles } from '../services/partMasterSync';
 import { useLanguage } from '../i18n';
 
 export interface UnifiedPartMasterRow {
@@ -632,78 +634,61 @@ export const PartMasterView: React.FC = () => {
   // Save inline edit for a row
   const handleSaveInlineEdit = () => {
     if (!inlineEditRowData) return;
-    const isDispose = (inlineEditRowData.perGrindMm || '').toString().toLowerCase().includes('dispose') || inlineEditRowData.perGrindMm === '-';
-    const pm = partMasters.find(p => p.partCode === inlineEditRowData.partCode);
-    if (pm) {
-      const updatedPm: PartMaster = {
-        ...pm,
-        partName: inlineEditRowData.partName,
-        partNameTh: inlineEditRowData.partName,
-        stageName: inlineEditRowData.stage,
-        unitCostThb: inlineEditRowData.purchasePriceThb || 0,
-        purchasePriceThb: inlineEditRowData.purchasePriceThb,
-        purchasePriceUsd: inlineEditRowData.purchasePriceUsd,
-        expectedShotLife: inlineEditRowData.expectedShotLife,
-        supplier: inlineEditRowData.supplier,
-        maintenanceType: isDispose ? 'DISPOSE' : 'REGRIND'
-      };
-      (updatedPm as any).newSpecMm = inlineEditRowData.newSpecMm;
-      (updatedPm as any).scrapLimitMm = inlineEditRowData.scrapLimitMm;
-      (updatedPm as any).regrindStandard = {
-        perGrindMm: inlineEditRowData.perGrindMm,
-        totalGrindMm: inlineEditRowData.totalGrindMm,
-        regrindCycles: inlineEditRowData.regrindCycles,
-        note: inlineEditRowData.note
-      };
-      (updatedPm as any).shotLifeCycle = {
-        e1_pcm: inlineEditRowData.e1_pcm,
-        e2_gold: inlineEditRowData.e2_gold,
-        e3_1_pcm: inlineEditRowData.e3_1_pcm,
-        e3_2_gold: inlineEditRowData.e3_2_gold,
-        e3_3_gold: inlineEditRowData.e3_3_gold,
-        e4_bare: inlineEditRowData.e4_bare,
-        e5_bare: inlineEditRowData.e5_bare,
-        partsSpec: `${Number(inlineEditRowData.newSpecMm || 0).toFixed(2)} mm`,
-        lowerSpecScrapLimit: `${Number(inlineEditRowData.scrapLimitMm || 0).toFixed(2)} mm`
-      };
-      storageService.savePartMaster(updatedPm);
-    }
+    const perGrindStr = String(inlineEditRowData.perGrindMm ?? '').trim();
+    const totalGrindStr = String(inlineEditRowData.totalGrindMm ?? '').trim();
+    const isDispose = perGrindStr.toLowerCase().includes('dispose');
+    const isNonRegrind = isDispose || perGrindStr === '-' || totalGrindStr === '-';
+    const specNum = Number(inlineEditRowData.newSpecMm);
+    const scrapNum = Number(inlineEditRowData.scrapLimitMm);
+    const cleanNewSpec = Number.isFinite(specNum) ? specNum : 0;
+    const cleanScrap = Number.isFinite(scrapNum) ? scrapNum : 0;
+    const stepTokens = extractNumericTokens(perGrindStr);
+    const minStepNum = isNonRegrind ? 0 : (stepTokens.length > 0 ? Math.min(...stepTokens) : 0.10);
+    const maxTotalNum = isNonRegrind
+      ? 0
+      : (cleanNewSpec > cleanScrap ? Number((cleanNewSpec - cleanScrap).toFixed(2)) : (parseFloat(totalGrindStr) || 0));
+    const parsedMaxCycles = parseMaxRegrindCycles(inlineEditRowData.regrindCycles, isNonRegrind);
 
     const ls = lifeStandards.find(s => (s as any).partCode === inlineEditRowData.partCode || s.configKey?.partCode === inlineEditRowData.partCode || s.id === inlineEditRowData.partCode);
     if (ls) {
-      const updatedLs: PartLifeStandard = {
+      const updatedLs: any = {
         ...ls,
+        isUserModified: true,
         partName: inlineEditRowData.partName,
         stagePunchDie: inlineEditRowData.stage,
         lifeLimitShots: millionToShots(inlineEditRowData.e1_pcm),
+        regrindDepthPerTime: minStepNum,
+        maxTotalGrindingLimit: maxTotalNum,
         notes: inlineEditRowData.note,
         regrindStandard: {
           ...ls.regrindStandard,
-          oneTimeRegrindMm: inlineEditRowData.perGrindMm,
-          totalRegrindMm: inlineEditRowData.totalGrindMm,
-          maxRegrindCount: typeof inlineEditRowData.regrindCycles === 'number' ? inlineEditRowData.regrindCycles : 10,
+          oneTimeRegrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+          totalRegrindMm: isNonRegrind ? '-' : maxTotalNum.toFixed(2),
+          maxTotalGrindingLimit: maxTotalNum,
+          regrindDepthPerTime: minStepNum,
+          maxRegrindCount: parsedMaxCycles,
           disposeAfterUse: isDispose,
           regrindIntervalNote: inlineEditRowData.note
-        }
+        },
+        shotLifeStandards: {
+          'E1': millionToShots(inlineEditRowData.e1_pcm),
+          'E2': millionToShots(inlineEditRowData.e2_gold),
+          'E3-1': millionToShots(inlineEditRowData.e3_1_pcm),
+          'E3-2': millionToShots(inlineEditRowData.e3_2_gold),
+          'E3-3': millionToShots(inlineEditRowData.e3_3_gold),
+          'E4': millionToShots(inlineEditRowData.e4_bare),
+          'E5': millionToShots(inlineEditRowData.e5_bare),
+        },
+        newSpecMm: cleanNewSpec,
+        scrapLimitMm: cleanScrap,
+        scrapLimit: `${cleanScrap}`
       };
-      (updatedLs as any).shotLifeStandards = {
-        'E1': millionToShots(inlineEditRowData.e1_pcm),
-        'E2': millionToShots(inlineEditRowData.e2_gold),
-        'E3-1': millionToShots(inlineEditRowData.e3_1_pcm),
-        'E3-2': millionToShots(inlineEditRowData.e3_2_gold),
-        'E3-3': millionToShots(inlineEditRowData.e3_3_gold),
-        'E4': millionToShots(inlineEditRowData.e4_bare),
-        'E5': millionToShots(inlineEditRowData.e5_bare),
-      };
-      (updatedLs as any).newSpecMm = inlineEditRowData.newSpecMm;
-      (updatedLs as any).scrapLimitMm = inlineEditRowData.scrapLimitMm;
-      (updatedLs as any).scrapLimit = `${inlineEditRowData.scrapLimitMm}`;
       storageService.saveLifeStandard(updatedLs);
     } else {
-      // Create dynamic fallback life standard to prevent silent save failure
       const code = inlineEditRowData.partCode;
-      const newLs: PartLifeStandard = {
+      const newLs: any = {
         id: `STD-ALL-${code}`,
+        isUserModified: true,
         configKey: {
           lineId: 'ALL',
           configurationId: `CFG-ALL-${code}`,
@@ -720,37 +705,76 @@ export const PartMasterView: React.FC = () => {
         partName: inlineEditRowData.partName,
         stagePunchDie: inlineEditRowData.stage,
         lifeLimitShots: millionToShots(inlineEditRowData.e1_pcm),
-        regrindDepthPerTime: parseFloat(inlineEditRowData.perGrindMm) || 0.05,
-        maxTotalGrindingLimit: parseFloat(inlineEditRowData.totalGrindMm) || 0.50,
+        regrindDepthPerTime: minStepNum,
+        maxTotalGrindingLimit: maxTotalNum,
         standardShimThickness: 0.20,
         notes: inlineEditRowData.note,
         regrindStandard: {
-          oneTimeRegrindMm: inlineEditRowData.perGrindMm,
-          totalRegrindMm: inlineEditRowData.totalGrindMm,
-          maxRegrindCount: typeof inlineEditRowData.regrindCycles === 'number' ? inlineEditRowData.regrindCycles : 10,
+          oneTimeRegrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+          totalRegrindMm: isNonRegrind ? '-' : maxTotalNum.toFixed(2),
+          maxTotalGrindingLimit: maxTotalNum,
+          regrindDepthPerTime: minStepNum,
+          maxRegrindCount: parsedMaxCycles,
           disposeAfterUse: isDispose,
           regrindIntervalNote: inlineEditRowData.note
         },
+        shotLifeStandards: {
+          'E1': millionToShots(inlineEditRowData.e1_pcm),
+          'E2': millionToShots(inlineEditRowData.e2_gold),
+          'E3-1': millionToShots(inlineEditRowData.e3_1_pcm),
+          'E3-2': millionToShots(inlineEditRowData.e3_2_gold),
+          'E3-3': millionToShots(inlineEditRowData.e3_3_gold),
+          'E4': millionToShots(inlineEditRowData.e4_bare),
+          'E5': millionToShots(inlineEditRowData.e5_bare),
+        },
+        newSpecMm: cleanNewSpec,
+        scrapLimitMm: cleanScrap,
+        scrapLimit: `${cleanScrap}`,
         createdBy: 'System Admin',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
-      (newLs as any).shotLifeStandards = {
-        'E1': millionToShots(inlineEditRowData.e1_pcm),
-        'E2': millionToShots(inlineEditRowData.e2_gold),
-        'E3-1': millionToShots(inlineEditRowData.e3_1_pcm),
-        'E3-2': millionToShots(inlineEditRowData.e3_2_gold),
-        'E3-3': millionToShots(inlineEditRowData.e3_3_gold),
-        'E4': millionToShots(inlineEditRowData.e4_bare),
-        'E5': millionToShots(inlineEditRowData.e5_bare),
-      };
-      (newLs as any).newSpecMm = inlineEditRowData.newSpecMm;
-      (newLs as any).scrapLimitMm = inlineEditRowData.scrapLimitMm;
-      (newLs as any).scrapLimit = `${inlineEditRowData.scrapLimitMm}`;
       storageService.saveLifeStandard(newLs);
     }
 
-    showToast(isEn ? `Saved changes for ${inlineEditRowData.partName} (${inlineEditRowData.partCode}).` : `บันทึกการแก้ไข ${inlineEditRowData.partName} (${inlineEditRowData.partCode}) ในตารางสำเร็จแล้ว`);
+    const pm = partMasters.find(p => p.partCode === inlineEditRowData.partCode);
+    if (pm) {
+      const updatedPm: any = {
+        ...pm,
+        isUserModified: true,
+        partName: inlineEditRowData.partName,
+        partNameTh: inlineEditRowData.partName,
+        stageName: inlineEditRowData.stage,
+        unitCostThb: Number(inlineEditRowData.purchasePriceThb) || 0,
+        purchasePriceThb: Number(inlineEditRowData.purchasePriceThb) || 0,
+        purchasePriceUsd: Number(inlineEditRowData.purchasePriceUsd) || 0,
+        expectedShotLife: inlineEditRowData.expectedShotLife,
+        supplier: inlineEditRowData.supplier,
+        maintenanceType: isNonRegrind ? 'DISPOSE' : 'REGRIND',
+        newSpecMm: cleanNewSpec,
+        scrapLimitMm: cleanScrap,
+        regrindStandard: {
+          perGrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+          totalGrindMm: isNonRegrind ? '-' : (totalGrindStr || maxTotalNum.toFixed(2)),
+          regrindCycles: isNonRegrind ? (isDispose ? 'Dispose' : '-') : inlineEditRowData.regrindCycles,
+          note: inlineEditRowData.note
+        },
+        shotLifeCycle: {
+          e1_pcm: inlineEditRowData.e1_pcm,
+          e2_gold: inlineEditRowData.e2_gold,
+          e3_1_pcm: inlineEditRowData.e3_1_pcm,
+          e3_2_gold: inlineEditRowData.e3_2_gold,
+          e3_3_gold: inlineEditRowData.e3_3_gold,
+          e4_bare: inlineEditRowData.e4_bare,
+          e5_bare: inlineEditRowData.e5_bare,
+          partsSpec: `${cleanNewSpec.toFixed(2)} mm`,
+          lowerSpecScrapLimit: `${cleanScrap.toFixed(2)} mm`
+        }
+      };
+      storageService.savePartMaster(updatedPm);
+    }
+
+    showToast(isEn ? `Saved changes for ${inlineEditRowData.partName} (${inlineEditRowData.partCode}).` : `บันทึกการแก้ไข ${inlineEditRowData.partName} (${inlineEditRowData.partCode}) และอัปเดตข้อมูลทั้งระบบแล้ว`);
     setInlineEditingPartCode(null);
     setInlineEditRowData(null);
     loadDatabaseData();
@@ -832,76 +856,93 @@ export const PartMasterView: React.FC = () => {
       updatedParts.forEach((pm, idx) => {
         const rowEdit = editValues[pm.partCode];
         if (rowEdit) {
-          const isDispose = (rowEdit.perGrindMm || '').toString().toLowerCase().includes('dispose');
-          const updatedPm: PartMaster = {
+          const perGrindStr = String(rowEdit.perGrindMm ?? '').trim();
+          const totalGrindStr = String(rowEdit.totalGrindMm ?? '').trim();
+          const isDispose = perGrindStr.toLowerCase().includes('dispose');
+          const isNonRegrind = isDispose || perGrindStr === '-' || totalGrindStr === '-';
+          const specNum = Number(rowEdit.newSpecMm);
+          const scrapNum = Number(rowEdit.scrapLimitMm);
+          const cleanNewSpec = Number.isFinite(specNum) ? specNum : 0;
+          const cleanScrap = Number.isFinite(scrapNum) ? scrapNum : 0;
+          const stepTokens = extractNumericTokens(perGrindStr);
+          const minStepNum = isNonRegrind ? 0 : (stepTokens.length > 0 ? Math.min(...stepTokens) : 0.10);
+          const maxTotalNum = isNonRegrind
+            ? 0
+            : (cleanNewSpec > cleanScrap ? Number((cleanNewSpec - cleanScrap).toFixed(2)) : (parseFloat(totalGrindStr) || 0));
+          const parsedMaxCycles = parseMaxRegrindCycles(rowEdit.regrindCycles, isNonRegrind);
+
+          const updatedPm: any = {
             ...pm,
             partName: rowEdit.partName,
             partNameTh: rowEdit.partName,
             stageName: rowEdit.stage,
-            unitCostThb: rowEdit.purchasePriceThb || 0,
-            purchasePriceThb: rowEdit.purchasePriceThb,
-            purchasePriceUsd: rowEdit.purchasePriceUsd,
+            unitCostThb: Number(rowEdit.purchasePriceThb) || 0,
+            purchasePriceThb: Number(rowEdit.purchasePriceThb) || 0,
+            purchasePriceUsd: Number(rowEdit.purchasePriceUsd) || 0,
             expectedShotLife: rowEdit.expectedShotLife,
             supplier: rowEdit.supplier,
-            maintenanceType: isDispose ? 'DISPOSE' : 'REGRIND'
+            maintenanceType: isNonRegrind ? 'DISPOSE' : 'REGRIND',
+            newSpecMm: cleanNewSpec,
+            scrapLimitMm: cleanScrap,
+            regrindStandard: {
+              perGrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+              totalGrindMm: isNonRegrind ? '-' : (totalGrindStr || maxTotalNum.toFixed(2)),
+              regrindCycles: isNonRegrind ? (isDispose ? 'Dispose' : '-') : rowEdit.regrindCycles,
+              note: rowEdit.note
+            },
+            shotLifeCycle: {
+              e1_pcm: rowEdit.e1_pcm,
+              e2_gold: rowEdit.e2_gold,
+              e3_1_pcm: rowEdit.e3_1_pcm,
+              e3_2_gold: rowEdit.e3_2_gold,
+              e3_3_gold: rowEdit.e3_3_gold,
+              e4_bare: rowEdit.e4_bare,
+              e5_bare: rowEdit.e5_bare,
+              partsSpec: `${cleanNewSpec.toFixed(2)} mm`,
+              lowerSpecScrapLimit: `${cleanScrap.toFixed(2)} mm`
+            }
           };
-          (updatedPm as any).newSpecMm = rowEdit.newSpecMm;
-          (updatedPm as any).scrapLimitMm = rowEdit.scrapLimitMm;
-          (updatedPm as any).regrindStandard = {
-            perGrindMm: rowEdit.perGrindMm,
-            totalGrindMm: rowEdit.totalGrindMm,
-            regrindCycles: rowEdit.regrindCycles,
-            note: rowEdit.note
-          };
-          (updatedPm as any).shotLifeCycle = {
-            e1_pcm: rowEdit.e1_pcm,
-            e2_gold: rowEdit.e2_gold,
-            e3_1_pcm: rowEdit.e3_1_pcm,
-            e3_2_gold: rowEdit.e3_2_gold,
-            e3_3_gold: rowEdit.e3_3_gold,
-            e4_bare: rowEdit.e4_bare,
-            e5_bare: rowEdit.e5_bare,
-            partsSpec: `${Number(rowEdit.newSpecMm || 0).toFixed(2)} mm`,
-            lowerSpecScrapLimit: `${Number(rowEdit.scrapLimitMm || 0).toFixed(2)} mm`
-          };
-          
+
           updatedParts[idx] = updatedPm;
 
           const lsIdx = updatedStds.findIndex(s => (s as any).partCode === pm.partCode || s.configKey?.partCode === pm.partCode || s.id === pm.partCode);
           if (lsIdx >= 0) {
             const ls = updatedStds[lsIdx];
-            const updatedLs: PartLifeStandard = {
+            const updatedLs: any = {
               ...ls,
               partName: rowEdit.partName,
               stagePunchDie: rowEdit.stage,
               lifeLimitShots: millionToShots(rowEdit.e1_pcm),
+              regrindDepthPerTime: minStepNum,
+              maxTotalGrindingLimit: maxTotalNum,
               notes: rowEdit.note,
               regrindStandard: {
                 ...ls.regrindStandard,
-                oneTimeRegrindMm: rowEdit.perGrindMm,
-                totalRegrindMm: rowEdit.totalGrindMm,
-                maxRegrindCount: typeof rowEdit.regrindCycles === 'number' ? rowEdit.regrindCycles : parseInt(rowEdit.regrindCycles) || 10,
+                oneTimeRegrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+                totalRegrindMm: isNonRegrind ? '-' : maxTotalNum.toFixed(2),
+                maxTotalGrindingLimit: maxTotalNum,
+                regrindDepthPerTime: minStepNum,
+                maxRegrindCount: parsedMaxCycles,
                 disposeAfterUse: isDispose,
                 regrindIntervalNote: rowEdit.note
-              }
+              },
+              shotLifeStandards: {
+                'E1': millionToShots(rowEdit.e1_pcm),
+                'E2': millionToShots(rowEdit.e2_gold),
+                'E3-1': millionToShots(rowEdit.e3_1_pcm),
+                'E3-2': millionToShots(rowEdit.e3_2_gold),
+                'E3-3': millionToShots(rowEdit.e3_3_gold),
+                'E4': millionToShots(rowEdit.e4_bare),
+                'E5': millionToShots(rowEdit.e5_bare),
+              },
+              newSpecMm: cleanNewSpec,
+              scrapLimitMm: cleanScrap,
+              scrapLimit: `${cleanScrap}`
             };
-            (updatedLs as any).shotLifeStandards = {
-              'E1': millionToShots(rowEdit.e1_pcm),
-              'E2': millionToShots(rowEdit.e2_gold),
-              'E3-1': millionToShots(rowEdit.e3_1_pcm),
-              'E3-2': millionToShots(rowEdit.e3_2_gold),
-              'E3-3': millionToShots(rowEdit.e3_3_gold),
-              'E4': millionToShots(rowEdit.e4_bare),
-              'E5': millionToShots(rowEdit.e5_bare),
-            };
-            (updatedLs as any).newSpecMm = rowEdit.newSpecMm;
-            (updatedLs as any).scrapLimitMm = rowEdit.scrapLimitMm;
-            (updatedLs as any).scrapLimit = `${rowEdit.scrapLimitMm}`;
-            
             updatedStds[lsIdx] = updatedLs;
           } else {
             const code = pm.partCode;
-            const newLs: PartLifeStandard = {
+            const newLs: any = {
               id: `STD-ALL-${code}`,
               configKey: {
                 lineId: 'ALL',
@@ -919,33 +960,35 @@ export const PartMasterView: React.FC = () => {
               partName: rowEdit.partName,
               stagePunchDie: rowEdit.stage,
               lifeLimitShots: millionToShots(rowEdit.e1_pcm),
-              regrindDepthPerTime: parseFloat(rowEdit.perGrindMm) || 0.05,
-              maxTotalGrindingLimit: parseFloat(rowEdit.totalGrindMm) || 0.50,
+              regrindDepthPerTime: minStepNum,
+              maxTotalGrindingLimit: maxTotalNum,
               standardShimThickness: 0.20,
               notes: rowEdit.note,
               regrindStandard: {
-                oneTimeRegrindMm: rowEdit.perGrindMm,
-                totalRegrindMm: rowEdit.totalGrindMm,
-                maxRegrindCount: typeof rowEdit.regrindCycles === 'number' ? rowEdit.regrindCycles : parseInt(rowEdit.regrindCycles) || 10,
+                oneTimeRegrindMm: isDispose ? 'Dispose of after 1 use' : perGrindStr,
+                totalRegrindMm: isNonRegrind ? '-' : maxTotalNum.toFixed(2),
+                maxTotalGrindingLimit: maxTotalNum,
+                regrindDepthPerTime: minStepNum,
+                maxRegrindCount: parsedMaxCycles,
                 disposeAfterUse: isDispose,
                 regrindIntervalNote: rowEdit.note
               },
+              shotLifeStandards: {
+                'E1': millionToShots(rowEdit.e1_pcm),
+                'E2': millionToShots(rowEdit.e2_gold),
+                'E3-1': millionToShots(rowEdit.e3_1_pcm),
+                'E3-2': millionToShots(rowEdit.e3_2_gold),
+                'E3-3': millionToShots(rowEdit.e3_3_gold),
+                'E4': millionToShots(rowEdit.e4_bare),
+                'E5': millionToShots(rowEdit.e5_bare),
+              },
+              newSpecMm: cleanNewSpec,
+              scrapLimitMm: cleanScrap,
+              scrapLimit: `${cleanScrap}`,
               createdBy: 'System Admin',
               createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString()
             };
-            (newLs as any).shotLifeStandards = {
-              'E1': millionToShots(rowEdit.e1_pcm),
-              'E2': millionToShots(rowEdit.e2_gold),
-              'E3-1': millionToShots(rowEdit.e3_1_pcm),
-              'E3-2': millionToShots(rowEdit.e3_2_gold),
-              'E3-3': millionToShots(rowEdit.e3_3_gold),
-              'E4': millionToShots(rowEdit.e4_bare),
-              'E5': millionToShots(rowEdit.e5_bare),
-            };
-            (newLs as any).newSpecMm = rowEdit.newSpecMm;
-            (newLs as any).scrapLimitMm = rowEdit.scrapLimitMm;
-            (newLs as any).scrapLimit = `${rowEdit.scrapLimitMm}`;
             updatedStds.push(newLs);
           }
         }

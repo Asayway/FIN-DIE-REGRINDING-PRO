@@ -15,12 +15,14 @@ import { UnifiedToolingMasterView } from './views/UnifiedToolingMasterView';
 import { CostRateMasterView } from './views/CostRateMasterView';
 import { UserGuideView } from './views/UserGuideView';
 import { LoginView } from './views/LoginView';
+import { DatabaseBackupView } from './views/DatabaseBackupView';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User>(storageService.getCurrentUser());
   const [activeRoute, setActiveRoute] = useState<string>('cost-saving-management');
   const [targetLineId, setTargetLineId] = useState<ProductionLineId>('E1');
   const [targetLogStatusFilter, setTargetLogStatusFilter] = useState<string>('ALL');
+  const [targetToolingTab, setTargetToolingTab] = useState<'specs' | 'master' | 'matrix' | 'stock'>('master');
   const [settings, setSettings] = useState<SystemSettings>(storageService.getSettings());
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
 
@@ -38,6 +40,23 @@ export default function App() {
     setActiveRoute(route);
     if (lineId) {
       setTargetLineId(lineId);
+    }
+    if (
+      route === 'tooling-specs' ||
+      route === 'die-parts-master' ||
+      route === 'part-master' ||
+      route === 'regrind-standards'
+    ) {
+      if (logStatusFilter === 'stock' || logStatusFilter === 'REPAIR_STOCK') {
+        setTargetToolingTab('stock');
+      } else if (logStatusFilter === 'specs') {
+        setTargetToolingTab('specs');
+      } else if (logStatusFilter === 'matrix' || logStatusFilter === 'install') {
+        setTargetToolingTab('matrix');
+      } else {
+        setTargetToolingTab('master');
+      }
+      return;
     }
     if (logStatusFilter) {
       setTargetLogStatusFilter(logStatusFilter);
@@ -80,7 +99,7 @@ export default function App() {
       case 'die-parts-master':
       case 'part-master':
       case 'regrind-standards':
-        return <UnifiedToolingMasterView initialTab="master" />;
+        return <UnifiedToolingMasterView initialTab={targetToolingTab} />;
 
       case 'cost-rate-master':
       case 'machine-labor-rates':
@@ -90,6 +109,11 @@ export default function App() {
       case 'guide':
       case 'sop':
         return <UserGuideView onNavigate={handleNavigate} />;
+
+      case 'database-backup':
+      case 'server-db':
+      case 'backup':
+        return <DatabaseBackupView />;
 
       case 'login':
         return (

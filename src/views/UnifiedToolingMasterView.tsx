@@ -28,6 +28,10 @@ export const UnifiedToolingMasterView: React.FC<UnifiedToolingMasterViewProps> =
 
   const [activeTab, setActiveTab] = useState<'specs' | 'master' | 'matrix' | 'stock'>(getInitialTab());
 
+  useEffect(() => {
+    setActiveTab(getInitialTab());
+  }, [initialTab]);
+
   return (
     <div className="space-y-3 animate-fadeIn font-sans text-white pb-4 px-2 sm:px-3 pt-1.5 h-full flex flex-col overflow-hidden">
       

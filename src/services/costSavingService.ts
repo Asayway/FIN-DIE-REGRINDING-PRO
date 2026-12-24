@@ -30,6 +30,11 @@ class CostSavingService {
     this.ensureInitialized();
     try {
       storageService.subscribe(() => this.notify());
+      safeStorage.onRemoteChange(keys => {
+        if (keys.some(k => k.startsWith('fin_die_part_cost_') || k.startsWith('fin_die_cost_rate_') || k.startsWith('fin_die_regrind_transactions_'))) {
+          this.notify();
+        }
+      });
     } catch (e) {
       console.warn('CostSavingService storageService subscription failed:', e);
     }

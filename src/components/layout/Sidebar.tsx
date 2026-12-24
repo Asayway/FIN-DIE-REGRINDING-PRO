@@ -11,7 +11,8 @@ import {
   ShieldCheck,
   Box,
   Cpu,
-  BookOpen
+  BookOpen,
+  Database
 } from 'lucide-react';
 import { UserRole, AppTheme } from '../../types';
 import { useTranslation, useLanguage, LanguageCode } from '../../i18n';
@@ -100,6 +101,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: isTh ? 'สอนใช้งาน & ป้องกันลงผิดพลาด' : 'User Guide & Entry SOP',
           icon: BookOpen,
           badge: isTh ? 'GUIDE' : 'SOP'
+        },
+        {
+          id: 'database-backup',
+          label: isTh ? 'ฐานข้อมูล & สำรองข้อมูล' : 'Database & Backup',
+          icon: Database
         }
       ]
     }

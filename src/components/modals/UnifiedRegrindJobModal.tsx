@@ -33,6 +33,7 @@ import { storageService } from '../../services/storageService';
 import { costSavingService } from '../../services/costSavingService';
 import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
 import { formatMillionShotsLabel, resolveCanonicalPartSpecs, resolveApplicableLinesFromMaster } from '../../utils/partMasterUtils';
+import { CostEquationCard } from '../common/CostEquationCard';
 import { useLanguage } from '../../i18n';
 
 const LINES_LIST: ProductionLineId[] = ['E1', 'E2', 'E3-1', 'E3-2', 'E3-3', 'E4', 'E5'];
@@ -256,6 +257,36 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     };
   }, [isOpen, masterSyncRev, partCode, partName, lineId, standards, nominalLengthMm, minAllowedLengthMm, maxRegrindAllowed]);
 
+  // Keep spec bounds live-synced whenever Part Master changes while modal is open
+  useEffect(() => {
+    if (!isOpen || !partCode) return;
+    if (
+      typeof selectedPartCostMaster.nominalLengthMm === 'number' &&
+      Math.abs(selectedPartCostMaster.nominalLengthMm - nominalLengthMm) > 1e-4
+    ) {
+      setNominalLengthMm(selectedPartCostMaster.nominalLengthMm);
+    }
+    if (
+      typeof selectedPartCostMaster.minAllowedLengthMm === 'number' &&
+      Math.abs(selectedPartCostMaster.minAllowedLengthMm - minAllowedLengthMm) > 1e-4
+    ) {
+      setMinAllowedLengthMm(selectedPartCostMaster.minAllowedLengthMm);
+    }
+    if (
+      typeof selectedPartCostMaster.maxRegrindCount === 'number' &&
+      selectedPartCostMaster.maxRegrindCount !== maxRegrindAllowed
+    ) {
+      setMaxRegrindAllowed(selectedPartCostMaster.maxRegrindCount);
+    }
+  }, [
+    isOpen,
+    masterSyncRev,
+    partCode,
+    selectedPartCostMaster.nominalLengthMm,
+    selectedPartCostMaster.minAllowedLengthMm,
+    selectedPartCostMaster.maxRegrindCount
+  ]);
+
   const getDieCodeForLine = (lId: string): string => {
     if (!lId) return '';
     try {
@@ -288,10 +319,35 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       setSerialOrLot(existingTicket.qrCode || `LOT-${existingTicket.lineId}-01`);
       setQuantityInput(String(existingTicket.quantity || 1));
 
-      const nom = existingTicket.nominalLengthMm ?? 70.0;
-      const minLim = existingTicket.minAllowedLengthMm ?? 65.0;
+      const pmList = storageService.getPartMasters();
+      const lifeStdList = storageService.getLifeStandards();
+      const regrindStdList = storageService.getRegrindMasterStandards();
+      const lineCfgList = storageService.getLineConfigs();
+      const exRate = storageService.getUsdExchangeRate();
+      const livePm = pmList.find(
+        p =>
+          p.partCode === existingTicket.partCode ||
+          (p.drawingNumber && p.drawingNumber === existingTicket.partCode) ||
+          p.partName.trim().toLowerCase() === existingTicket.partName.trim().toLowerCase()
+      );
+      const liveCanonical = livePm
+        ? resolveCanonicalPartSpecs(livePm, {
+            lineId: existingLine,
+            lifeStd: lifeStdList.find(
+              l => l.configKey?.partCode === livePm.partCode || l.partCode === livePm.partCode || l.id === livePm.partCode
+            ),
+            regrindStd: regrindStdList.find(
+              s => s.partCode === livePm.partCode || s.partName.trim().toLowerCase() === livePm.partName.trim().toLowerCase()
+            ),
+            lineConfigs: lineCfgList,
+            exchangeRate: exRate
+          })
+        : undefined;
+
+      const nom = liveCanonical ? liveCanonical.nominalLengthMm : (existingTicket.nominalLengthMm ?? 70.0);
+      const minLim = liveCanonical ? liveCanonical.minAllowedLengthMm : (existingTicket.minAllowedLengthMm ?? 65.0);
       const prev = existingTicket.previousLengthMm ?? nom;
-      const depth = existingTicket.grindDepthMm ?? 0.20;
+      const depth = existingTicket.grindDepthMm ?? (liveCanonical?.grindMinMm || 0.20);
       const afterLen = existingTicket.lengthAfterGrindMm ?? Number((prev - depth).toFixed(3));
       setNominalLengthMm(nom);
       setMinAllowedLengthMm(minLim);
@@ -300,7 +356,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       setGrindDepthInput(depth > 0 ? String(depth) : '');
       setResultLengthMm(Number(afterLen.toFixed(3)));
       setRegrindCountBefore(existingTicket.regrindCountBefore ?? 0);
-      setMaxRegrindAllowed(existingTicket.maxRegrindAllowed ?? 4);
+      setMaxRegrindAllowed(liveCanonical ? liveCanonical.maxRegrindCount : (existingTicket.maxRegrindAllowed ?? 4));
       setTechnician(existingTicket.assignedTechnician || 'Thanakorn Phonpayung');
       setDefectReason(existingTicket.defectReason || 'NORMAL_WEAR');
       setCustomDefectReason((existingTicket as any).defectReasonCustom || '');
@@ -485,12 +541,12 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
   const remarksPresets = isEnglish ? DEFAULT_REMARKS_PRESETS_EN : DEFAULT_REMARKS_PRESETS_TH;
 
   const DEFECT_REASONS_LIST: { code: DefectReasonCode; labelTh: string; labelEn: string; icon: string; descTh: string; descEn: string }[] = [
-    { code: 'NORMAL_WEAR', labelTh: 'สึกหรอปกติ (Normal Wear)', labelEn: 'Normal Wear', icon: '🟢', descTh: 'ครบชั่วโมงทำงาน / ครบโควตารอบการปั๊ม', descEn: 'Normal EOL wear cycle limit' },
-    { code: 'BURR_EXCESSIVE', labelTh: 'ครีบสูงเกิน (Excessive Burr)', labelEn: 'Excessive Burr', icon: '⚠️', descTh: 'ชิ้นงานมีครีบคมเกินสเปค ต้องลับคมพั้นช์', descEn: 'Burr height exceeding product spec' },
-    { code: 'CHIPPED', labelTh: 'คมบิ่น/กะเทาะ (Edge Chipped)', labelEn: 'Edge Chipped', icon: '🔴', descTh: 'ปลายคมบิ่น ต้องเจียรปาดหน้าเปิดคมใหม่', descEn: 'Micro-fractures on cutting edge' },
-    { code: 'GALLING_SCRATCHED', labelTh: 'ผิวเป็นรอย/เศษติด (Galling)', labelEn: 'Galling Scratched', icon: '🟡', descTh: 'มีเศษอะลูมิเนียมเกาะ หรือผิวสเตชั่นเป็นรอย', descEn: 'Aluminum sticking or galling scratches' },
-    { code: 'OUT_OF_TOLERANCE', labelTh: 'หลุดสเปค Min (Out of Spec)', labelEn: 'Out of Tolerance', icon: '🟠', descTh: 'ขนาดมิติชิ้นงานหลุดค่าพิกัดมาตรฐาน', descEn: 'Dimensional tolerance limit breached' },
-    { code: 'BROKEN', labelTh: 'แตกหักชำรุด (Broken)', labelEn: 'Broken / Damaged', icon: '🛑', descTh: 'อะไหล่แตกหัก ชำรุด แนะนำคัดทิ้ง (Scrap)', descEn: 'Severe fracture or broken part' },
+    { code: 'NORMAL_WEAR', labelTh: 'สึกหรอปกติ', labelEn: 'Normal Wear', icon: '🟢', descTh: 'ครบชั่วโมงทำงาน / ครบโควตารอบการปั๊ม', descEn: 'Normal EOL wear cycle limit' },
+    { code: 'BURR_EXCESSIVE', labelTh: 'ครีบสูงเกิน', labelEn: 'Excessive Burr', icon: '⚠️', descTh: 'ชิ้นงานมีครีบคมเกินสเปค ต้องลับคมพั้นช์', descEn: 'Burr height exceeding product spec' },
+    { code: 'CHIPPED', labelTh: 'คมบิ่น / กะเทาะ', labelEn: 'Edge Chipped', icon: '🔴', descTh: 'ปลายคมบิ่น ต้องเจียรปาดหน้าเปิดคมใหม่', descEn: 'Micro-fractures on cutting edge' },
+    { code: 'GALLING_SCRATCHED', labelTh: 'ผิวเป็นรอย / เศษติด', labelEn: 'Galling Scratched', icon: '🟡', descTh: 'มีเศษอะลูมิเนียมเกาะ หรือผิวสเตชั่นเป็นรอย', descEn: 'Aluminum sticking or galling scratches' },
+    { code: 'OUT_OF_TOLERANCE', labelTh: 'หลุดสเปค Min', labelEn: 'Out of Tolerance', icon: '🟠', descTh: 'ขนาดมิติชิ้นงานหลุดค่าพิกัดมาตรฐาน', descEn: 'Dimensional tolerance limit breached' },
+    { code: 'BROKEN', labelTh: 'แตกหักชำรุด', labelEn: 'Broken / Damaged', icon: '🛑', descTh: 'อะไหล่แตกหัก ชำรุด แนะนำคัดทิ้ง (Scrap)', descEn: 'Severe fracture or broken part' },
   ];
 
   const currentPartSpec = useMemo(() => {
@@ -566,6 +622,11 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
   const isPartSelected = Boolean(partCode && partName);
   const isDefectReasonFilled = defectReason !== null;
   const isBeforeGrindFilled = isPartSelected && previousLengthMm > 0;
+  const isBeforeGrindExceedsNewSpec =
+    isPartSelected &&
+    nominalLengthMm > 0 &&
+    previousLengthMm > nominalLengthMm + 1e-4;
+  const isBeforeGrindValid = isBeforeGrindFilled && !isBeforeGrindExceedsNewSpec;
   const isGrindDepthFilled = isPartSelected && (grindDepthMm > 0 || (isNonRegrindablePart && grindDepthInput !== ''));
   const isLaborFilled = laborHours > 0;
   const isTechFilled = technician.trim().length > 0;
@@ -576,7 +637,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     isQtyFilled,
     isPartSelected,
     isDefectReasonFilled,
-    isBeforeGrindFilled,
+    isBeforeGrindValid,
     isGrindDepthFilled || isNonRegrindablePart,
     isLaborFilled,
     isTechFilled
@@ -593,6 +654,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
   const isUnderMinLength = isPartSelected && Number(resultLengthMm.toFixed(3)) < Number(minAllowedLengthMm.toFixed(3)) - 1e-4;
   const isOverMaxCycle = isPartSelected && nextCycle > maxRegrindAllowed;
   const isEngineeringScrap = isPartSelected && (isUnderMinLength || isOverMaxCycle || isNonRegrindablePart);
+  const isSaveLocked = isEngineeringScrap || isBeforeGrindExceedsNewSpec;
   const isScrapCostMode = isPartSelected && (isEngineeringScrap || executionMode === 'SCRAP_NOW');
 
   // Recompute requiredChecks cleanly so scrap jobs do not demand grinding labor hours or depth
@@ -602,7 +664,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     isQtyFilled,
     isPartSelected,
     isDefectReasonFilled,
-    isBeforeGrindFilled || isScrapCostMode,
+    isBeforeGrindExceedsNewSpec ? false : (isBeforeGrindFilled || isScrapCostMode),
     isGrindDepthFilled || isNonRegrindablePart || isScrapCostMode,
     isLaborFilled || isScrapCostMode,
     isTechFilled
@@ -612,15 +674,15 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
   const cycleRemaining = Math.max(0, maxRegrindAllowed - nextCycle);
   const effectiveStepForRemaining = Math.max(0.01, grindDepthMm > 0 ? grindDepthMm : (stdGrindMin || 0.1));
-  const dimRemaining = !isPartSelected || isUnderMinLength
+  const dimRemaining = !isPartSelected || isUnderMinLength || isBeforeGrindExceedsNewSpec
     ? 0
     : Math.floor((resultLengthMm - minAllowedLengthMm) / effectiveStepForRemaining + 1e-6);
-  const remainingCycles = (!isPartSelected || isUnderMinLength || isNonRegrindablePart)
+  const remainingCycles = (!isPartSelected || isUnderMinLength || isNonRegrindablePart || isBeforeGrindExceedsNewSpec)
     ? 0
     : Math.max(0, Math.min(cycleRemaining, dimRemaining));
   const remainingWearMm = Number(Math.max(0, resultLengthMm - minAllowedLengthMm).toFixed(2));
   const totalWearRangeMm = Number(Math.max(0.01, nominalLengthMm - minAllowedLengthMm).toFixed(2));
-  const remainingPercent = (!isPartSelected || isUnderMinLength || isOverMaxCycle || isNonRegrindablePart)
+  const remainingPercent = (!isPartSelected || isUnderMinLength || isOverMaxCycle || isNonRegrindablePart || isBeforeGrindExceedsNewSpec)
     ? 0
     : Math.min(100, Math.max(0, (remainingWearMm / totalWearRangeMm) * 100));
 
@@ -709,7 +771,15 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     if (!isQtyFilled) missing.push(isEnglish ? 'Quantity (Pcs)' : 'จำนวนชิ้นงานที่ซ่อม');
     if (!isPartSelected) missing.push(isEnglish ? 'Tooling Part Name' : 'ชื่อรายการชิ้นงาน');
     if (!isDefectReasonFilled) missing.push(isEnglish ? 'Defect Reason' : 'สาเหตุการส่งเจียร');
-    if (!isBeforeGrindFilled && !isScrap) missing.push(isEnglish ? '2. Before Grind (mm)' : '2. ก่อนเจียร (mm)');
+    if (!isBeforeGrindFilled && !isScrap) {
+      missing.push(isEnglish ? '2. Before Grind (mm)' : '2. ก่อนเจียร (mm)');
+    } else if (isBeforeGrindExceedsNewSpec && !isScrap) {
+      missing.push(
+        isEnglish
+          ? `2. Before Grind (${previousLengthMm.toFixed(2)} mm) exceeds New Spec (${nominalLengthMm.toFixed(2)} mm)`
+          : `2. ก่อนเจียร (${previousLengthMm.toFixed(2)} mm) สูงเกินสเปคงานใหม่ (${nominalLengthMm.toFixed(2)} mm)`
+      );
+    }
     if (!isScrap && grindDepthMm <= 0) {
       missing.push(isEnglish ? '3. Grind Depth (mm)' : '3. ระยะที่จะเจียรลง (mm)');
     }
@@ -1005,7 +1075,21 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`text-[11px] font-mono tabular-nums font-bold whitespace-nowrap ${
+                isBeforeGrindExceedsNewSpec
+                  ? 'text-rose-300'
+                  : effectiveFilledRequiredCount === effectiveTotalRequiredCount
+                  ? 'text-emerald-300'
+                  : 'text-amber-300'
+              }`}
+            >
+              {isEnglish
+                ? `${effectiveFilledRequiredCount}/${effectiveTotalRequiredCount} done`
+                : `ครบ ${effectiveFilledRequiredCount}/${effectiveTotalRequiredCount}`}
+            </span>
+
             <button
               type="button"
               onClick={() => setShowQuickGuide(prev => !prev)}
@@ -1014,17 +1098,17 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   ? 'bg-cyan-400 text-slate-950 border-cyan-300'
                   : 'bg-slate-800/90 hover:bg-slate-700 text-cyan-300 border-cyan-500/35'
               }`}
-              title={isEnglish ? 'Entry Guide & Mistake Prevention' : 'คำแนะนำการลงข้อมูลให้ถูกต้อง'}
+              title={isEnglish ? 'Entry Guide' : 'คำแนะนำการลงข้อมูล'}
             >
               <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{isEnglish ? 'Guide' : 'คู่มือลงข้อมูล'}</span>
+              <span>{isEnglish ? 'Guide' : 'คู่มือ'}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
               className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-              title={isEnglish ? 'Close' : 'ปิดหน้าต่าง (Close)'}
+              title={isEnglish ? 'Close' : 'ปิด'}
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
@@ -1109,30 +1193,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         )}
 
         {/* Scrollable Form Body (Compact Fit) */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-2.5 sm:p-3 pb-3 space-y-2 custom-scrollbar text-xs">
-          {/* Required Field Color Legend & Completion Counter */}
-          <div className="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-white/10 flex items-center justify-between gap-3 flex-wrap text-[11px]">
-            <div className="flex items-center gap-4 flex-wrap text-slate-300">
-              <span className="font-bold text-white">
-                {isEnglish ? 'Required Fields Guide:' : 'สถานะสีช่องที่จำเป็นต้องกรอก:'}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3.5 h-3.5 rounded bg-slate-500/30 border border-slate-400/60 inline-block" />
-                <span>{isEnglish ? 'Soft Gray = Unfilled' : 'สีเทาจาง = ยังไม่ได้กรอก'}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3.5 h-3.5 rounded bg-emerald-400/25 border border-emerald-400/70 inline-block" />
-                <span className="text-emerald-200">{isEnglish ? 'Soft Green = Filled' : 'สีเขียวสว่าง = กรอกครบแล้ว'}</span>
-              </span>
-            </div>
-            <span
-              className={`font-mono tabular-nums font-black ${
-                effectiveFilledRequiredCount === effectiveTotalRequiredCount ? 'text-emerald-300' : 'text-amber-300'
-              }`}
-            >
-              {effectiveFilledRequiredCount} / {effectiveTotalRequiredCount} {isEnglish ? 'complete' : 'ช่องครบแล้ว'}
-            </span>
-          </div>
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-2.5 sm:p-3.5 pb-3 space-y-2.5 custom-scrollbar text-xs">
 
           {/* Inline Validation Alert Banner (replaces browser alert) */}
           {validationErrors.length > 0 && (
@@ -1178,20 +1239,20 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isEnglish ? '🟢 Normal Queue' : '🟢 คิวปกติ (Normal Queue)'}</span>
+                  <span>{isEnglish ? 'Normal Queue' : 'คิวปกติ'}</span>
                 </button>
  
                 <button
                   type="button"
                   onClick={() => setIsEmergency(true)}
-                  className={`py-1 rounded-lg font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                  className={`py-1.5 rounded-lg font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                     isEmergency
                       ? 'bg-gradient-to-r from-rose-600 to-rose-500 text-white shadow-md'
                       : 'text-slate-300 hover:text-rose-300 hover:bg-white/5'
                   }`}
                 >
                   <Zap className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isEnglish ? '🚨 Urgent #1 (Emergency)' : '🚨 คิวด่วน #1 (Urgent Emergency)'}</span>
+                  <span>{isEnglish ? 'Urgent #1' : 'คิวด่วน #1'}</span>
                 </button>
               </div>
 
@@ -1273,9 +1334,9 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={dieCode || '—'}
+                      value={dieCode ? dieCode.replace(/^'+/, '') : '—'}
                       readOnly
-                      className="w-full px-2.5 py-1.5 bg-slate-900/75 border border-white/10 rounded-lg text-slate-400 font-mono text-xs sm:text-[13px] font-bold"
+                      className="w-full px-2.5 py-1.5 bg-slate-900/75 border border-white/10 rounded-lg text-slate-300 font-mono tabular-nums text-xs sm:text-[13px] font-bold"
                     />
                   </div>
 
@@ -1314,132 +1375,58 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   />
                 </div>
 
-                {/* Comprehensive Part Master & Cost Details Card (Calm Read-Only Reference) */}
-                <div className="mt-2 p-2.5 sm:p-3 rounded-xl bg-slate-950/85 border border-white/10 space-y-2 font-mono">
-                  <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-slate-300 font-bold">
-                    <span className="flex items-center gap-1.5 text-xs sm:text-[13px]">
-                      <span>📊</span>
-                      <span>{isEnglish ? 'Part Master & Cost Specs (Read-Only)' : 'รายละเอียดชิ้นส่วนและต้นทุน (ดูอ้างอิง)'}</span>
+                {/* Compact Non-Duplicated Part Master Reference Strip */}
+                <div className="mt-2 px-3 py-2 rounded-xl bg-slate-900/60 border border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-[10.5px] text-slate-400 block">
+                      {isEnglish ? 'Installed' : 'ติดตั้งบนไลน์'}
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-white/10 font-bold">
-                      {lineId ? `LINE ${lineId}` : isEnglish ? 'Waiting Line' : 'รอเลือกไลน์'}
-                    </span>
+                    <strong className="font-mono tabular-nums text-cyan-300 font-bold block mt-0.5">
+                      {isPartSelected && selectedPartCostMaster.installedQtyOnLine > 0
+                        ? `${selectedPartCostMaster.installedQtyOnLine} ${isEnglish ? 'pcs' : 'ชิ้น'}`
+                        : '—'}
+                    </strong>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-xs">
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'Line:' : 'ไลน์ (Line):'}
-                      </span>
-                      <div className="flex items-baseline justify-between gap-1">
-                        <span className="text-white font-black text-xs sm:text-[13px]">
-                          {lineId ? `LINE ${lineId}` : '—'}
-                        </span>
-                        {isPartSelected && selectedPartCostMaster.installedQtyOnLine > 0 && (
-                          <span className="text-[10px] text-cyan-300 font-bold tabular-nums">
-                            {isEnglish ? `${selectedPartCostMaster.installedQtyOnLine} inst.` : `ติดตั้ง ${selectedPartCostMaster.installedQtyOnLine}`}
+                  <div className="min-w-0">
+                    <span className="text-[10.5px] text-slate-400 block">
+                      {isEnglish ? 'New Unit Price' : 'ราคาซื้อใหม่'}
+                    </span>
+                    {!isPartSelected ? (
+                      <strong className="font-mono tabular-nums text-slate-400 font-bold block mt-0.5">—</strong>
+                    ) : selectedPartCostMaster.newPurchasePrice > 0 || selectedPartCostMaster.purchasePriceUsd > 0 ? (
+                      <strong className="font-mono tabular-nums text-emerald-300 font-bold block mt-0.5 whitespace-nowrap">
+                        ฿{selectedPartCostMaster.newPurchasePrice.toLocaleString()}
+                        {selectedPartCostMaster.purchasePriceUsd > 0 && (
+                          <span className="text-sky-300 font-normal text-[10.5px] ml-1">
+                            (${selectedPartCostMaster.purchasePriceUsd.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })})
                           </span>
                         )}
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'Qty:' : 'จำนวน (Qty):'}
-                      </span>
-                      <span className="text-amber-300 font-black text-xs sm:text-[13px] tabular-nums">
-                        {isQtyFilled ? `${quantity} ${isEnglish ? 'pcs' : 'ชิ้น'}` : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'New Price (THB / USD):' : 'ซื้อใหม่ (THB / USD):'}
-                      </span>
-                      {!isPartSelected ? (
-                        <span className="text-slate-400 font-black text-xs sm:text-[13px] tabular-nums">—</span>
-                      ) : selectedPartCostMaster.newPurchasePrice > 0 || selectedPartCostMaster.purchasePriceUsd > 0 ? (
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-emerald-400 font-black text-xs sm:text-[13px] tabular-nums">
-                            ฿{selectedPartCostMaster.newPurchasePrice.toLocaleString()}
-                            <span className="text-slate-500 mx-1">·</span>
-                            <span className="text-cyan-300">${selectedPartCostMaster.purchasePriceUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-slate-300 font-bold text-xs tabular-nums">
-                            ฿0 · $0.00
-                          </span>
-                          <span className="text-[9.5px] text-amber-300/90 font-sans">
-                            {isEnglish ? 'Price not set in Master' : 'ยังไม่ระบุราคาใน Master'}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">Scrap Limit:</span>
-                      <span className="text-rose-400 font-black text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? `${minAllowedLengthMm.toFixed(2)} mm` : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {lineId ? `Shot Life (${lineId}):` : 'Shot Life:'}
-                      </span>
-                      <span className="text-slate-200 font-bold text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? formatMillionShotsLabel(selectedPartCostMaster.shotLifeMillion) : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'Vendor:' : 'ผู้ผลิต:'}
-                      </span>
-                      <span className="text-slate-200 font-bold text-xs sm:text-[13px] truncate block" title={isPartSelected ? selectedPartCostMaster.supplier : undefined}>
-                        {isPartSelected ? (selectedPartCostMaster.supplier || '—') : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'New Spec:' : 'ใหม่ (Nom):'}
-                      </span>
-                      <span className="text-cyan-400 font-bold text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? `${nominalLengthMm.toFixed(2)} mm` : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'Current:' : 'ก่อนเจียร:'}
-                      </span>
-                      <span className="text-amber-400 font-bold text-xs sm:text-[13px] tabular-nums">
-                        {isBeforeGrindFilled ? `${previousLengthMm.toFixed(2)} mm` : '—'}
-                      </span>
-                    </div>
-
-                    <div className="bg-slate-900/70 p-2 rounded-lg border border-white/10 flex flex-col justify-between">
-                      <span className="text-slate-400 block text-[10px] sm:text-[11px] font-medium leading-tight">
-                        {isEnglish ? 'After Grind:' : 'หลังเจียร:'}
-                      </span>
-                      <span className="text-emerald-400 font-black text-xs sm:text-[13px] tabular-nums">
-                        {isPartSelected ? `${resultLengthMm.toFixed(2)} mm` : '—'}
-                      </span>
-                    </div>
+                      </strong>
+                    ) : (
+                      <strong className="text-[11px] text-amber-300 font-bold block mt-0.5">
+                        {isEnglish ? 'Unset' : 'ยังไม่ระบุ'}
+                      </strong>
+                    )}
                   </div>
 
-                  <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-xs font-bold text-slate-300">
-                    <span>{isEnglish ? 'Remaining Cycles:' : 'รอบเจียรที่เหลือ (Remaining Cycles):'}</span>
-                    <span className="text-cyan-300 font-mono text-xs px-2.5 py-0.5 rounded bg-slate-900 border border-white/10 font-black tabular-nums">
-                      {!isPartSelected
-                        ? '—'
-                        : isEnglish
-                        ? `${remainingCycles} of ${maxRegrindAllowed} cycles`
-                        : `${remainingCycles} ครั้ง (จาก ${maxRegrindAllowed} ครั้ง)`}
+                  <div className="min-w-0">
+                    <span className="text-[10.5px] text-slate-400 block">Shot Life</span>
+                    <strong className="font-mono tabular-nums text-slate-200 font-bold block mt-0.5">
+                      {isPartSelected ? formatMillionShotsLabel(selectedPartCostMaster.shotLifeMillion) : '—'}
+                    </strong>
+                  </div>
+
+                  <div className="min-w-0">
+                    <span className="text-[10.5px] text-slate-400 block">
+                      {isEnglish ? 'Maker' : 'ผู้ผลิต'}
                     </span>
+                    <strong
+                      className="text-slate-200 font-bold block mt-0.5 truncate"
+                      title={isPartSelected ? selectedPartCostMaster.supplier : undefined}
+                    >
+                      {isPartSelected ? (selectedPartCostMaster.supplier || '—') : '—'}
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -1537,7 +1524,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                         title={displayDesc}
                       >
                         <span className="text-sm shrink-0">{item.icon}</span>
-                        <span className="text-[10px] sm:text-[11px] font-black leading-tight uppercase truncate">
+                        <span className="text-[11px] font-bold leading-tight whitespace-nowrap">
                           {displayLabel}
                         </span>
                       </button>
@@ -1545,23 +1532,22 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   })}
                 </div>
 
-                {/* Free-form Custom Defect Reason / Additional Info Field (Optional - Dark Neutral) */}
+                {/* Free-form Custom Defect Reason / Additional Info Field */}
                 <div className="mt-1.5">
                   <input
                     type="text"
                     value={customDefectReason}
                     onChange={e => setCustomDefectReason(e.target.value)}
-                    placeholder={isEnglish ? '✍️ Optional: Enter custom defect condition notes...' : '✍️ (ไม่บังคับ) กรอกรายละเอียดสภาพปัญหาอื่นๆ เพิ่มเติม...'}
-                    className="w-full px-2.5 py-1 bg-slate-900/80 border border-white/10 hover:border-slate-500 focus:border-cyan-400 rounded-lg text-white font-semibold text-xs placeholder-slate-500 focus:outline-none transition-colors"
+                    placeholder={isEnglish ? 'Additional defect details (optional)...' : 'รายละเอียดอาการเพิ่มเติม (ถ้ามี)...'}
+                    className="w-full px-2.5 py-1.5 bg-slate-900/80 border border-white/10 hover:border-slate-500 focus:border-cyan-400 rounded-lg text-white font-semibold text-xs placeholder-slate-500 focus:outline-none transition-colors"
                   />
                 </div>
               </div>
 
-              {/* SECTION 4: 📝 REMARKS (Optional - Calm Dark Neutral) */}
+              {/* SECTION 4: Remarks */}
               <div className="p-2 sm:p-2.5 rounded-xl bg-slate-950/85 border border-white/10 space-y-1.5 shrink-0">
-                <label className="block text-slate-300 font-bold text-xs leading-tight flex items-center gap-1.5">
-                  <span>📝</span>
-                  <span>{isEnglish ? 'Remarks / Work Instructions (Optional)' : 'หมายเหตุ / คำแนะนำเพิ่มเติม (ไม่บังคับ)'}</span>
+                <label className="block text-slate-300 font-bold text-xs leading-tight">
+                  {isEnglish ? 'Remarks / Work Notes' : 'หมายเหตุเพิ่มเติม'}
                 </label>
                 <input
                   type="text"
@@ -1630,11 +1616,23 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   {/* Card 2: Before Grind (Required) */}
                   <div
                     className={`p-2.5 rounded-xl border-2 flex flex-col justify-between transition-colors ${
-                      isBeforeGrindFilled ? FILLED_FIELD_CLS : UNFILLED_FIELD_CLS
+                      isBeforeGrindExceedsNewSpec
+                        ? 'bg-rose-500/15 border-rose-500/80 text-white shadow-[inset_0_0_12px_rgba(244,63,94,0.12)]'
+                        : isBeforeGrindFilled
+                        ? FILLED_FIELD_CLS
+                        : UNFILLED_FIELD_CLS
                     }`}
                   >
                     <label className="text-[11px] font-bold text-slate-100 flex items-center gap-1">
-                      <span className={`w-2 h-2 rounded-full ${isBeforeGrindFilled ? 'bg-emerald-400' : 'bg-slate-400'} inline-block`} />
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          isBeforeGrindExceedsNewSpec
+                            ? 'bg-rose-400'
+                            : isBeforeGrindFilled
+                            ? 'bg-emerald-400'
+                            : 'bg-slate-400'
+                        } inline-block`}
+                      />
                       {isEnglish ? '2. Before Grind (mm)' : '2. ก่อนเจียร (mm)'}
                       <span className="text-rose-400">*</span>
                     </label>
@@ -1646,13 +1644,26 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                         placeholder="0.00"
                         onFocus={e => e.target.select()}
                         onChange={e => handlePrevLengthChange(e.target.value)}
+                        aria-invalid={isBeforeGrindExceedsNewSpec}
                         className={`w-full px-2.5 py-1 border rounded-lg font-mono text-sm sm:text-base font-black focus:outline-none text-center transition-colors ${
-                          isBeforeGrindFilled
+                          isBeforeGrindExceedsNewSpec
+                            ? 'bg-rose-500/20 border-rose-400 text-rose-100 focus:border-rose-300'
+                            : isBeforeGrindFilled
                             ? 'bg-emerald-500/15 border-emerald-400/50 text-white focus:border-emerald-300'
                             : 'bg-slate-600/30 border-slate-400/45 text-white placeholder-slate-300/75 focus:border-cyan-400'
                         }`}
                       />
                     </div>
+                    {isBeforeGrindExceedsNewSpec && (
+                      <div className="mt-1 text-[10px] font-bold text-rose-300 leading-tight flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>
+                          {isEnglish
+                            ? `Exceeds New Spec (≤ ${nominalLengthMm.toFixed(2)} mm)`
+                            : `เกินสเปคงานใหม่ (≤ ${nominalLengthMm.toFixed(2)} mm)`}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card 3: Grind Depth (Required) */}
@@ -1708,15 +1719,19 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   {/* Card 4: After Grind (Auto-calculated, Read-Only) */}
                   <div
                     className={`p-2.5 rounded-xl border flex flex-col justify-between cursor-default select-none ${
-                      isUnderMinLength
+                      isUnderMinLength || isBeforeGrindExceedsNewSpec
                         ? 'border-rose-500/80 bg-rose-950/20'
                         : 'bg-slate-950 border-white/15'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[11px] font-bold flex items-center gap-1">
-                        <span className={`w-2 h-2 rounded-full ${isUnderMinLength ? 'bg-rose-400' : 'bg-cyan-400'} inline-block`} />
-                        <span className={isUnderMinLength ? 'text-rose-300' : 'text-slate-300'}>
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            isUnderMinLength || isBeforeGrindExceedsNewSpec ? 'bg-rose-400' : 'bg-cyan-400'
+                          } inline-block`}
+                        />
+                        <span className={isUnderMinLength || isBeforeGrindExceedsNewSpec ? 'text-rose-300' : 'text-slate-300'}>
                           {isEnglish ? '4. After Grind (mm)' : '4. หลังเจียร (mm)'}
                         </span>
                       </span>
@@ -1731,20 +1746,24 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                     <div
                       aria-readonly="true"
                       className={`mt-1 flex items-baseline justify-between px-2.5 py-1 rounded-lg border ${
-                        isUnderMinLength
+                        isUnderMinLength || isBeforeGrindExceedsNewSpec
                           ? 'bg-rose-950/40 border-rose-500/70'
                           : 'bg-slate-900/75 border-white/10'
                       }`}
                     >
                       <span
                         className={`text-sm sm:text-base font-black font-mono tabular-nums ${
-                          isUnderMinLength ? 'text-rose-300' : 'text-cyan-300'
+                          isUnderMinLength || isBeforeGrindExceedsNewSpec ? 'text-rose-300' : 'text-cyan-300'
                         }`}
                       >
                         {isPartSelected ? resultLengthMm.toFixed(2) : '—'}
                       </span>
-                      <span className={`text-[10px] font-bold font-mono ${isUnderMinLength ? 'text-rose-400/80' : 'text-slate-500'}`}>
-                        mm
+                      <span
+                        className={`text-[10px] font-bold font-mono ${
+                          isUnderMinLength || isBeforeGrindExceedsNewSpec ? 'text-rose-400/80' : 'text-slate-500'
+                        }`}
+                      >
+                        {isBeforeGrindExceedsNewSpec ? (isEnglish ? 'invalid' : 'เกินสเปค') : 'mm'}
                       </span>
                     </div>
                   </div>
@@ -1777,11 +1796,19 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                     {/* Remaining Grinds Calculation Badge */}
                     <div className="flex items-center gap-1 font-mono text-xs">
                       <span className={`px-2 py-0.5 rounded-md font-black ${
-                        remainingCycles > 0 && !isUnderMinLength
+                        isBeforeGrindExceedsNewSpec
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                          : remainingCycles > 0 && !isUnderMinLength
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                           : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                       }`}>
-                        {isEnglish ? 'Remaining:' : 'เหลือเจียร:'} <strong>{remainingCycles} {isEnglish ? 'cycles' : 'ครั้ง'}</strong>
+                        {isBeforeGrindExceedsNewSpec
+                          ? (isEnglish ? 'Invalid Before Grind' : 'ค่าก่อนเจียรเกินสเปค')
+                          : (
+                            <>
+                              {isEnglish ? 'Remaining:' : 'เหลือเจียร:'} <strong>{remainingCycles} {isEnglish ? 'cycles' : 'ครั้ง'}</strong>
+                            </>
+                          )}
                       </span>
                     </div>
                   </div>
@@ -1789,8 +1816,10 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   {/* Usable Wear Life Gauge Bar */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
-                      <span className="font-bold">{isEnglish ? 'Remaining Usable Life' : 'อายุคงเหลือ (Usable Life)'}</span>
-                      <span className="text-cyan-300 font-black">{remainingPercent.toFixed(0)}%</span>
+                      <span className="font-bold">{isEnglish ? 'Remaining Life' : 'อายุคงเหลือ'}</span>
+                      <span className={`font-black ${isBeforeGrindExceedsNewSpec ? 'text-rose-400' : 'text-cyan-300'}`}>
+                        {isBeforeGrindExceedsNewSpec ? '—' : `${remainingPercent.toFixed(0)}%`}
+                      </span>
                     </div>
                     <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden border border-white/10">
                       <div
@@ -1867,163 +1896,33 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                 isScrapCostMode ? 'border-rose-500/45' : 'border-white/15'
               }`}>
                 
-                {/* Live Summary Banner: Switches between True Regrind Savings vs ISO/MRO Scrap Valuation */}
-                {isScrapCostMode ? (
-                  <div className="bg-rose-950/25 border border-rose-500/35 rounded-xl p-2.5 space-y-2 font-mono">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-rose-200 font-black flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                        <span>
-                          {isEnglish
-                            ? 'Scrap & Replacement Valuation (No Repair)'
-                            : 'ประเมินมูลค่างานคัดทิ้ง & งบเบิกทดแทน (ไม่ซ่อมเจียร)'}
-                        </span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded border font-black text-[10.5px] tabular-nums bg-rose-500/20 text-rose-200 border-rose-500/40 whitespace-nowrap">
-                        {isEnglish ? 'SCRAP · ฿0 Saving' : 'SCRAP · ไม่คิดค่าซ่อม'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs pt-1.5 border-t border-rose-500/20">
-                      <div>
-                        <span className="text-[10px] text-slate-400 block">
-                          {isEnglish ? 'NET SAVING (UNREPAIRABLE):' : 'ยอดประหยัดสุทธิ (ซ่อมไม่ได้):'}
-                        </span>
-                        <span className="text-base font-black tabular-nums text-slate-300">
-                          ฿0 <span className="text-[11px] font-bold text-rose-300">(0%)</span>
-                        </span>
-                        <span className="text-[10px] text-slate-400 block">
-                          {isEnglish ? 'Regrind Cost: ฿0 (Not ground)' : 'ค่าซ่อมเจียร: ฿0 (งดส่งเจียร)'}
-                        </span>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] text-slate-400 block">
-                          {isEnglish
-                            ? `Replacement Cost (${Math.max(1, quantity)} pcs):`
-                            : `งบเบิกซื้อทดแทน (${Math.max(1, quantity)} ชิ้น):`}
-                        </span>
-                        {selectedPartCostMaster.newPurchasePrice > 0 ? (
-                          <>
-                            <span className="text-sm font-black text-amber-300 tabular-nums">
-                              ฿{scrapValuation.replacementCostThb.toLocaleString()}
-                            </span>
-                            <span className="text-[10px] font-normal text-slate-400 block tabular-nums">
-                              ({isEnglish ? 'Unit' : 'ชิ้นละ'} ฿{selectedPartCostMaster.newPurchasePrice.toLocaleString()}
-                              {scrapValuation.replacementCostUsd > 0
-                                ? ` · ≈ $${scrapValuation.replacementCostUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                                : ''})
-                            </span>
-                          </>
-                        ) : (
-                          <span className="text-xs font-bold text-slate-400">
-                            {isEnglish ? '฿0 (Price not set)' : '฿0 (ยังไม่ระบุราคา)'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* ISO / MRO Scrap Classification: Normal End-of-Life vs Premature Scrap Loss */}
-                    <div className={`px-2 py-1.5 rounded-lg border text-[10.5px] flex items-center justify-between gap-2 ${
-                      scrapValuation.scrapClassification === 'NORMAL_EOL'
-                        ? 'bg-slate-900/80 border-white/10 text-slate-300'
-                        : 'bg-amber-950/40 border-amber-500/40 text-amber-200'
-                    }`}>
-                      {scrapValuation.scrapClassification === 'NORMAL_EOL' ? (
-                        <>
-                          <span className="font-bold">
-                            {isEnglish
-                              ? 'Normal EOL Scrap (Full life utilized)'
-                              : 'หมดอายุตามสเปคปกติ (Normal End-of-Life)'}
-                          </span>
-                          <span className="font-black tabular-nums text-emerald-300 whitespace-nowrap">
-                            {isEnglish ? 'Premature Loss: ฿0' : 'สูญเสียก่อนอายุ: ฿0'}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="font-bold">
-                            {isEnglish
-                              ? `Premature Scrap (${scrapValuation.remainingLifePctBeforeScrap}% life left)`
-                              : `คัดทิ้งก่อนครบอายุ (เหลืออายุ ${scrapValuation.remainingLifePctBeforeScrap}%)`}
-                          </span>
-                          <span className="font-black tabular-nums text-rose-300 whitespace-nowrap">
-                            {isEnglish
-                              ? `Loss: ฿${scrapValuation.prematureScrapLossThb.toLocaleString()}`
-                              : `มูลค่าสูญเสีย: ฿${scrapValuation.prematureScrapLossThb.toLocaleString()}`}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-slate-900/75 border border-white/10 rounded-xl p-2.5 space-y-1.5 font-mono">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-emerald-300 font-black flex items-center gap-1.5">
-                        <Calculator className="w-4 h-4 text-emerald-400" />
-                        <span>{isEnglish ? 'True Cost & Savings Engine' : 'คำนวณต้นทุนแท้จริง & ยอดประหยัด (True Cost & Savings)'}</span>
-                      </span>
-                      <span className={`px-2 py-0.5 rounded border font-black text-[11px] tabular-nums ${
-                        !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
-                          ? 'bg-slate-800 text-slate-300 border-white/10'
-                          : liveCostResult.step5NetCostSaving < 0
-                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
-                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      }`}>
-                        {!isPartSelected
-                          ? '—'
-                          : selectedPartCostMaster.newPurchasePrice <= 0
-                          ? (isEnglish ? 'No Master Price' : 'ยังไม่ระบุราคาซื้อใหม่')
-                          : `${liveCostResult.step5SavingPercentage}% ${
-                              liveCostResult.step5NetCostSaving < 0
-                                ? (isEnglish ? 'Loss' : 'ขาดทุน')
-                                : (isEnglish ? 'Saved' : 'ประหยัด')
-                            }`}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-white/10">
-                      <div>
-                        <span className="text-[10px] text-slate-400 block">
-                          {isPartSelected && selectedPartCostMaster.newPurchasePrice > 0 && liveCostResult.step5NetCostSaving < 0
-                            ? (isEnglish ? 'NET LOSS:' : 'ขาดทุนเทียบซื้อใหม่:')
-                            : (isEnglish ? 'NET SAVING:' : 'ยอดประหยัดสุทธิ (NET SAVING):')}
-                        </span>
-                        <span className={`text-base font-black tabular-nums ${
-                          !isPartSelected || selectedPartCostMaster.newPurchasePrice <= 0
-                            ? 'text-slate-300'
-                            : liveCostResult.step5NetCostSaving < 0
-                            ? 'text-rose-400'
-                            : 'text-[#00FF7F]'
-                        }`}>
-                          {!isPartSelected
-                            ? '—'
-                            : selectedPartCostMaster.newPurchasePrice <= 0
-                            ? (isEnglish ? '฿0 (Unset)' : '฿0 (ยังไม่ระบุราคา)')
-                            : liveCostResult.step5NetCostSaving < 0
-                            ? `-฿${Math.abs(liveCostResult.step5NetCostSaving).toLocaleString()}`
-                            : `฿${liveCostResult.step5NetCostSaving.toLocaleString()}`}
-                        </span>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] text-slate-400 block">
-                          {isEnglish
-                            ? `Total Grind Cost (${Math.max(1, quantity)} pcs):`
-                            : `ต้นทุนเจียรรวม (${Math.max(1, quantity)} ชิ้น):`}
-                        </span>
-                        <span className="text-sm font-black text-cyan-300 tabular-nums">
-                          {isPartSelected ? `฿${liveCostResult.step5GrandTotalJobCost.toLocaleString()}` : '—'}
-                          {isPartSelected && (
-                            <span className="text-[10px] font-normal text-slate-400 block">
-                              ({isEnglish ? 'vs New' : 'เทียบซื้อใหม่'} ฿{liveCostResult.step5TotalNewToolEquivalentCost.toLocaleString()})
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                {/* Live Equation Cost Comparison Card (Matches Queue Status Popup) */}
+                <CostEquationCard
+                  isEnglish={isEnglish}
+                  isPartSelected={isPartSelected}
+                  quantity={Math.max(1, quantity)}
+                  unitNewPriceThb={selectedPartCostMaster.newPurchasePrice}
+                  totalNewPriceThb={
+                    isScrapCostMode
+                      ? scrapValuation.replacementCostThb
+                      : liveCostResult.step5TotalNewToolEquivalentCost
+                  }
+                  totalNewPriceUsd={
+                    isScrapCostMode
+                      ? scrapValuation.replacementCostUsd
+                      : selectedPartCostMaster.purchasePriceUsd > 0
+                      ? Number((selectedPartCostMaster.purchasePriceUsd * Math.max(1, quantity)).toFixed(2))
+                      : 0
+                  }
+                  totalGrindCostThb={isScrapCostMode ? 0 : liveCostResult.step5GrandTotalJobCost}
+                  netSavingThb={isScrapCostMode ? 0 : liveCostResult.step5NetCostSaving}
+                  savingPct={isScrapCostMode ? 0 : liveCostResult.step5SavingPercentage}
+                  isScrapMode={isScrapCostMode}
+                  scrapClassification={scrapValuation.scrapClassification}
+                  remainingLifePctBeforeScrap={scrapValuation.remainingLifePctBeforeScrap}
+                  utilizedValueThb={scrapValuation.utilizedValueThb}
+                  prematureScrapLossThb={scrapValuation.prematureScrapLossThb}
+                />
 
                 {/* Labor Time & Tech Input Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center text-xs">
@@ -2193,11 +2092,11 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                       <span>
                         {isScrapCostMode
                           ? (showCostBreakdown
-                              ? (isEnglish ? 'Hide MRO Scrap Valuation Breakdown' : 'ซ่อนรายละเอียดการประเมินมูลค่าคัดทิ้ง')
-                              : (isEnglish ? 'Show MRO Scrap & Replacement Valuation' : 'ดูการแจกแจงมูลค่าคัดทิ้ง (MRO Scrap Valuation)'))
+                              ? (isEnglish ? 'Hide Scrap Valuation Details' : 'ซ่อนรายละเอียดมูลค่าคัดทิ้ง')
+                              : (isEnglish ? 'Show Scrap Valuation Details' : 'ดูรายละเอียดมูลค่าคัดทิ้ง'))
                           : (showCostBreakdown
-                              ? (isEnglish ? 'Hide 5-Step Cost Breakdown' : 'ซ่อนการแจกแจง 5 ขั้นตอน')
-                              : (isEnglish ? 'Show 5-Step Cost Breakdown (Steps 1–5)' : 'ดูการแจกแจง 5 ขั้นตอนการคำนวณ (Step 1-5 Breakdown)'))}
+                              ? (isEnglish ? 'Hide Cost Breakdown' : 'ซ่อนรายละเอียดต้นทุน 5 ขั้นตอน')
+                              : (isEnglish ? 'Show Cost Breakdown' : 'ดูรายละเอียดต้นทุน 5 ขั้นตอน'))}
                       </span>
                     </span>
                     {showCostBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -2308,18 +2207,18 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                       className="w-4 h-4 accent-rose-500 rounded cursor-pointer"
                     />
                     <span className="text-rose-200 font-extrabold text-xs">
-                      {isEnglish ? '⚡ Preempt Active Job as Queue #1' : '⚡ แทรกเป็นคิว #1 ทันที (Preempt Active Job)'}
+                      {isEnglish ? 'Preempt Active Job as Queue #1' : 'แทรกเป็นคิว #1 ทันที'}
                     </span>
                   </label>
                 </div>
               )}
 
-              {/* SECTION 5: 📸 REAL WORKPIECE EVIDENCE PHOTOS (Optional - Calm Dark Neutral) */}
+              {/* SECTION 5: Real Workpiece Photos */}
               <div className="p-2 sm:p-2.5 rounded-xl bg-slate-950/85 border border-white/10 space-y-1.5 shrink-0">
                 <div className="flex items-center justify-between border-b border-white/10 pb-1 flex-wrap gap-1">
                   <label className="text-slate-300 font-bold text-xs leading-tight flex items-center gap-1.5">
                     <Camera className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{isEnglish ? '📸 Workpiece Evidence Photos (Optional)' : '📸 แนบรูปภาพประกอบงานเจียรจริง (ไม่บังคับ)'}</span>
+                    <span>{isEnglish ? 'Workpiece Photos' : 'รูปประกอบงานเจียรจริง'}</span>
                   </label>
                   <label className="px-2.5 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/35 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-all active:scale-95">
                     <Upload className="w-3 h-3" />
@@ -2384,12 +2283,18 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
         {/* Action Footer (Fixed at Bottom of Modal - Compact) */}
         <div className="shrink-0 px-3.5 sm:px-5 py-2 sm:py-2.5 border-t border-white/15 bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-2.5 flex-wrap sm:flex-nowrap">
-          <div className="text-xs font-mono text-slate-300 flex items-center gap-2">
+          <div className="text-xs font-mono text-slate-300 flex items-center gap-2 flex-wrap">
             <span>{isEnglish ? 'After Grind:' : 'หลังเจียร:'}</span>
-            <strong className={`text-base font-black tabular-nums ${isEngineeringScrap ? 'text-rose-400' : 'text-emerald-300'}`}>
+            <strong className={`text-base font-black tabular-nums ${isSaveLocked ? 'text-rose-400' : 'text-emerald-300'}`}>
               {isPartSelected ? `${resultLengthMm.toFixed(2)} mm` : '—'}
             </strong>
-            {isEngineeringScrap && (
+            {isBeforeGrindExceedsNewSpec ? (
+              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold font-sans whitespace-nowrap">
+                {isEnglish
+                  ? `⚠️ Before Grind > New Spec (≤ ${nominalLengthMm.toFixed(2)} mm)`
+                  : `⚠️ ก่อนเจียรเกินสเปคใหม่ (≤ ${nominalLengthMm.toFixed(2)} mm)`}
+              </span>
+            ) : isEngineeringScrap ? (
               <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold font-sans whitespace-nowrap">
                 {isNonRegrindablePart
                   ? (isEnglish ? '🚫 Non-Regrindable' : '🚫 ห้ามเจียรซ้ำ')
@@ -2397,7 +2302,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   ? (isEnglish ? '⚠️ Below Min Spec' : '⚠️ ต่ำกว่าสเปค')
                   : (isEnglish ? '⚠️ Max Cycles Reached' : '⚠️ เกินรอบเจียร')}
               </span>
-            )}
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end ml-auto">
@@ -2411,51 +2316,59 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
 
             <button
               type="button"
-              disabled={isEngineeringScrap}
+              disabled={isSaveLocked}
               onClick={() => {
-                if (isEngineeringScrap) return;
+                if (isSaveLocked) return;
                 setExecutionMode('QUEUE_TICKET');
                 executeSubmit('QUEUE_TICKET');
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border transition-all whitespace-nowrap ${
-                isEngineeringScrap
+                isSaveLocked
                   ? 'border-slate-700 bg-slate-900/50 text-slate-500 opacity-50 cursor-not-allowed'
                   : 'cursor-pointer border-cyan-500/40 bg-slate-900/90 hover:bg-cyan-950/50 text-cyan-300 hover:text-cyan-200 active:scale-95 shadow-sm'
               }`}
               title={
-                isEngineeringScrap
+                isBeforeGrindExceedsNewSpec
+                  ? (isEnglish
+                      ? `Disabled: Before Grind cannot exceed New Spec (${nominalLengthMm.toFixed(2)} mm)`
+                      : `ปิดใช้งาน: ระยะก่อนเจียรต้องไม่เกินสเปคงานใหม่ (${nominalLengthMm.toFixed(2)} mm)`)
+                  : isEngineeringScrap
                   ? (isEnglish
                       ? 'Disabled: Part is below Min Spec, exceeds max cycles, or is non-regrindable'
                       : 'ปิดใช้งาน: ชิ้นงานต่ำกว่าสเปค Min / เกินรอบเจียร / ห้ามเจียรซ้ำ')
                   : (isEnglish ? 'Save to Regrind Queue' : 'บันทึกเข้าคิวงาน')
               }
             >
-              {isEngineeringScrap ? <Lock className="w-3.5 h-3.5 text-slate-500" /> : <Check className="w-3.5 h-3.5 text-cyan-400" />}
+              {isSaveLocked ? <Lock className="w-3.5 h-3.5 text-slate-500" /> : <Check className="w-3.5 h-3.5 text-cyan-400" />}
               <span>{existingTicket ? (isEnglish ? 'Save Changes' : 'บันทึกแก้ไข') : (isEnglish ? '⏳ Add to Queue' : '⏳ ลงคิวรอ')}</span>
             </button>
 
             <button
               type="button"
-              disabled={isEngineeringScrap}
+              disabled={isSaveLocked}
               onClick={() => {
-                if (isEngineeringScrap) return;
+                if (isSaveLocked) return;
                 setExecutionMode('START_NOW');
                 executeSubmit('START_NOW');
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 transition-all whitespace-nowrap ${
-                isEngineeringScrap
+                isSaveLocked
                   ? 'bg-slate-800 text-slate-500 border border-slate-700 opacity-50 cursor-not-allowed'
                   : 'cursor-pointer shadow-lg bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-400 hover:from-emerald-400 hover:via-teal-400 hover:to-cyan-300 text-slate-950 shadow-emerald-500/30 active:scale-95'
               }`}
               title={
-                isEngineeringScrap
+                isBeforeGrindExceedsNewSpec
+                  ? (isEnglish
+                      ? `Disabled: Before Grind cannot exceed New Spec (${nominalLengthMm.toFixed(2)} mm)`
+                      : `ปิดใช้งาน: ระยะก่อนเจียรต้องไม่เกินสเปคงานใหม่ (${nominalLengthMm.toFixed(2)} mm)`)
+                  : isEngineeringScrap
                   ? (isEnglish
                       ? 'Disabled: Cannot grind part below Min Spec or non-regrindable'
                       : 'ปิดใช้งาน: ไม่สามารถเริ่มเจียรงานที่ตกสเปคหรือห้ามเจียรซ้ำได้')
                   : (isEnglish ? 'Save & Start Grinding Immediately' : 'บันทึกและเริ่มเจียรทันที')
               }
             >
-              {isEngineeringScrap ? <Lock className="w-3 h-3 text-slate-500" /> : <Play className="w-3 h-3 fill-slate-950 text-slate-950" />}
+              {isSaveLocked ? <Lock className="w-3 h-3 text-slate-500" /> : <Play className="w-3 h-3 fill-slate-950 text-slate-950" />}
               <span>{isEnglish ? '⚡ Start Now' : '⚡ เริ่มเจียรทันที'}</span>
             </button>
 

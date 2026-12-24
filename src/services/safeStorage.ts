@@ -1,12 +1,14 @@
+import { SHARED_DB_KEYS, isSharedDbKey } from '../shared/storageKeys';
+
 /**
  * Safe Storage Service
- * Resilient wrapper around localStorage with automatic QuotaExceeded recovery,
- * in-memory fallback, obsolete key cleanup, and log compaction.
+ * Resilient wrapper around in-memory cache + localStorage with central-server
+ * write-through sync, QuotaExceeded recovery, and loop-safe remote patch application.
  */
 
 const IN_MEMORY_CACHE = new Map<string, string>();
 
-// Known log keys that can be safely compacted when storage is tight
+// Known log keys that can be safely compacted in browser localStorage when quota is tight
 const COMPACTABLE_LOG_KEYS = [
   'fin_press_audit_logs',
   'fin_press_shot_logs',
@@ -17,46 +19,14 @@ const COMPACTABLE_LOG_KEYS = [
   'fin_press_inspections'
 ];
 
-// Active current keys across the application
-const CURRENT_ACTIVE_KEYS = new Set([
-  'fin_press_users',
-  'fin_press_current_user',
-  'fin_press_part_masters',
-  'fin_press_line_configs',
-  'fin_press_life_standards',
-  'fin_press_line_monitoring',
-  'fin_press_spare_stocks',
-  'fin_press_replacements',
-  'fin_press_replacement_drafts',
-  'fin_press_regrinds',
-  'fin_press_regrind_standards',
-  'fin_press_inspections',
-  'fin_press_shot_logs',
-  'fin_press_shot_drafts',
-  'fin_press_audit_logs',
-  'fin_press_settings',
-  'fin_press_plc_config',
-  'fin_press_plc_mappings',
-  'fin_press_gateway_status',
-  'fin_press_system_alerts',
-  'fin_press_offline_buffer',
-  'fin_press_position_locks',
-  'fin_press_downtime_logs',
-  'fin_press_active_e3_fin_die',
-  'fin_press_custom_stage_groups',
-  'fin_press_tv_display_configs',
-  'fin_press_seed_init_v12_stages_2025',
-  'fin_die_regrind_queue_v3',
-  'fin_die_regrind_matrices_v2',
-  'fin_die_purchasing_requisitions_v2',
-  'fin_die_regrind_masters_v2',
-  'fin_die_master_log_records_v1',
-  'findie_tv_autocycle_config_v2',
-  'app_language'
-]);
+type ServerWriteHook = (key: string, value: string | null) => void;
+type RemoteChangeListener = (changedKeys: string[]) => void;
 
 class SafeStorage {
   private hasInitialized = false;
+  private isApplyingRemote = false;
+  private writeHook: ServerWriteHook | null = null;
+  private remoteListeners = new Set<RemoteChangeListener>();
 
   constructor() {
     this.initCleanup();
@@ -72,6 +42,106 @@ class SafeStorage {
     }
   }
 
+  public registerServerWriteHook(hook: ServerWriteHook): void {
+    this.writeHook = hook;
+  }
+
+  public onRemoteChange(listener: RemoteChangeListener): () => void {
+    this.remoteListeners.add(listener);
+    return () => {
+      this.remoteListeners.delete(listener);
+    };
+  }
+
+  public hydrateFromServerSnapshot(data: Record<string, string>): void {
+    this.isApplyingRemote = true;
+    try {
+      for (const [key, value] of Object.entries(data)) {
+        if (!isSharedDbKey(key) || typeof value !== 'string') continue;
+        IN_MEMORY_CACHE.set(key, value);
+        this.writeLocalStorageBestEffort(key, value);
+      }
+    } finally {
+      this.isApplyingRemote = false;
+    }
+  }
+
+  public applyRemotePatch(updates: Record<string, string | null>): string[] {
+    const changedKeys: string[] = [];
+    this.isApplyingRemote = true;
+    try {
+      for (const [key, value] of Object.entries(updates)) {
+        if (!isSharedDbKey(key)) continue;
+
+        if (value === null) {
+          const hadKey = IN_MEMORY_CACHE.has(key) || this.readLocalStorageSafe(key) !== null;
+          IN_MEMORY_CACHE.delete(key);
+          this.removeLocalStorageSafe(key);
+          if (hadKey) changedKeys.push(key);
+        } else if (typeof value === 'string') {
+          const prev = IN_MEMORY_CACHE.get(key) ?? this.readLocalStorageSafe(key);
+          if (prev !== value) {
+            IN_MEMORY_CACHE.set(key, value);
+            this.writeLocalStorageBestEffort(key, value);
+            changedKeys.push(key);
+          }
+        }
+      }
+    } finally {
+      this.isApplyingRemote = false;
+    }
+
+    if (changedKeys.length > 0) {
+      this.remoteListeners.forEach(listener => {
+        try {
+          listener(changedKeys);
+        } catch (err) {
+          console.warn('[SafeStorage] Remote change listener error:', err);
+        }
+      });
+    }
+
+    return changedKeys;
+  }
+
+  public exportSharedKeysSnapshot(): Record<string, string> {
+    const snapshot: Record<string, string> = {};
+    for (const key of SHARED_DB_KEYS) {
+      const val = this.getItem(key);
+      if (typeof val === 'string') {
+        snapshot[key] = val;
+      }
+    }
+    return snapshot;
+  }
+
+  private readLocalStorageSafe(key: string): string | null {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  private removeLocalStorageSafe(key: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+
+  private writeLocalStorageBestEffort(key: string, value: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Keep full payload in IN_MEMORY_CACHE + Central Server DB even if browser localStorage is full
+    }
+  }
+
   /**
    * Purge legacy versioned keys and orphaned data from previous app iterations
    */
@@ -84,38 +154,23 @@ class SafeStorage {
         const key = localStorage.key(i);
         if (!key) continue;
 
-        // Legacy regrind queue keys v1 & v2
         if (key === 'fin_die_regrind_queue_v1' || key === 'fin_die_regrind_queue_v2') {
           keysToRemove.push(key);
-        }
-        // Legacy regrind matrix keys
-        else if (key === 'fin_die_regrind_matrices_v1') {
+        } else if (key === 'fin_die_regrind_matrices_v1') {
           keysToRemove.push(key);
-        }
-        // Legacy tooling masters
-        else if (key === 'fin_die_regrind_masters_v1') {
+        } else if (key === 'fin_die_regrind_masters_v1') {
           keysToRemove.push(key);
-        }
-        // Legacy purchasing requisitions
-        else if (key === 'fin_die_purchasing_requisitions_v1') {
+        } else if (key === 'fin_die_purchasing_requisitions_v1') {
           keysToRemove.push(key);
-        }
-        // Obsolete seed initializers from older version runs
-        else if (key.startsWith('fin_press_seed_init_') && key !== 'fin_press_seed_init_v12_stages_2025') {
+        } else if (key.startsWith('fin_press_seed_init_') && key !== 'fin_press_seed_init_v12_stages_2025') {
           keysToRemove.push(key);
-        }
-        // Temporary test keys
-        else if (key.startsWith('test_') || key.includes('__temp__')) {
+        } else if (key.startsWith('test_') || key.includes('__temp__')) {
           keysToRemove.push(key);
         }
       }
 
       for (const k of keysToRemove) {
-        try {
-          localStorage.removeItem(k);
-        } catch {
-          // ignore
-        }
+        this.removeLocalStorageSafe(k);
       }
     } catch {
       // ignore
@@ -123,7 +178,7 @@ class SafeStorage {
   }
 
   /**
-   * Compact bloated history arrays to free storage space
+   * Compact bloated history arrays in browser localStorage to free local cache space
    */
   public compactLogs(): void {
     if (typeof window === 'undefined' || !window.localStorage) return;
@@ -138,7 +193,6 @@ class SafeStorage {
           localStorage.setItem(key, JSON.stringify(compacted));
         }
       } catch {
-        // If unparseable or error, remove to prevent deadlock
         try {
           if (key === 'fin_press_offline_buffer' || key === 'fin_press_shot_drafts') {
             localStorage.removeItem(key);
@@ -151,23 +205,25 @@ class SafeStorage {
   }
 
   /**
-   * Safely set an item with automatic QuotaExceededError recovery and fallback
+   * Safely set an item with full in-memory + server write-through and resilient browser cache fallback
    */
   public setItem(key: string, value: string): boolean {
-    // Always update in-memory cache first
+    const prevValue = IN_MEMORY_CACHE.get(key) ?? this.readLocalStorageSafe(key);
     IN_MEMORY_CACHE.set(key, value);
+
+    if (!this.isApplyingRemote && isSharedDbKey(key) && this.writeHook && prevValue !== value) {
+      this.writeHook(key, value);
+    }
 
     if (typeof window === 'undefined' || !window.localStorage) {
       return true;
     }
 
-    // 1st attempt: Standard write
     try {
       localStorage.setItem(key, value);
       return true;
     } catch (err: any) {
-      // QuotaExceededError or security block
-      const isQuotaError = 
+      const isQuotaError =
         err?.name === 'QuotaExceededError' ||
         err?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
         err?.code === 22 ||
@@ -175,38 +231,30 @@ class SafeStorage {
 
       if (!isQuotaError) {
         console.warn(`[SafeStorage] Non-quota error while saving "${key}":`, err?.message || err);
-        return true; // cached in-memory
+        return true;
       }
 
-      console.warn(`[SafeStorage] Storage quota reached while setting "${key}". Initiating emergency compaction...`);
+      console.warn(`[SafeStorage] Browser localStorage quota reached for "${key}". Compacting browser cache (server retains full copy).`);
 
-      // 2nd attempt: Purge obsolete keys and compact logs
       try {
         this.purgeObsoleteKeys();
         this.compactLogs();
         localStorage.setItem(key, value);
         return true;
       } catch {
-        // Proceed to aggressive recovery
+        // Proceed to local-only compaction without altering IN_MEMORY_CACHE or central DB payload
       }
 
-      // 3rd attempt: If saving an array of items (like regrind tickets or logs), compact the payload itself
       try {
         const parsed = JSON.parse(value);
         if (Array.isArray(parsed) && parsed.length > 25) {
-          // If queue tickets: prioritize active tickets, prune old completed ones
           if (key.includes('regrind_queue')) {
             const active = parsed.filter((t: any) => t.status === 'PENDING' || t.status === 'IN_PROCESS' || t.status === 'PAUSED');
             const finished = parsed.filter((t: any) => t.status === 'READY' || t.status === 'SCRAP').slice(0, 20);
-            const trimmed = [...active, ...finished];
-            const trimmedStr = JSON.stringify(trimmed);
-            IN_MEMORY_CACHE.set(key, trimmedStr);
-            localStorage.setItem(key, trimmedStr);
+            localStorage.setItem(key, JSON.stringify([...active, ...finished]));
             return true;
           } else {
-            const trimmedStr = JSON.stringify(parsed.slice(0, 25));
-            IN_MEMORY_CACHE.set(key, trimmedStr);
-            localStorage.setItem(key, trimmedStr);
+            localStorage.setItem(key, JSON.stringify(parsed.slice(0, 25)));
             return true;
           }
         }
@@ -214,7 +262,6 @@ class SafeStorage {
         // Not a JSON array
       }
 
-      // 4th attempt: Aggressive log purge (empty heavy non-essential logs)
       try {
         localStorage.removeItem('fin_press_offline_buffer');
         localStorage.removeItem('fin_press_shot_logs');
@@ -222,46 +269,41 @@ class SafeStorage {
         localStorage.setItem(key, value);
         return true;
       } catch {
-        // Safe in-memory fallback
-        console.warn(`[SafeStorage] Preserving "${key}" in fast memory cache (LocalStorage fully utilized)`);
         return true;
       }
     }
   }
 
   /**
-   * Safely retrieve an item from localStorage or in-memory fallback
+   * Safely retrieve an item from in-memory cache (authoritative server copy) or localStorage fallback
    */
   public getItem(key: string): string | null {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return IN_MEMORY_CACHE.get(key) || null;
+    const cached = IN_MEMORY_CACHE.get(key);
+    if (cached !== undefined) {
+      return cached;
     }
 
-    try {
-      const val = localStorage.getItem(key);
-      if (val !== null) {
-        IN_MEMORY_CACHE.set(key, val);
-        return val;
-      }
-    } catch {
-      // Storage access blocked or threw
+    const localVal = this.readLocalStorageSafe(key);
+    if (localVal !== null) {
+      IN_MEMORY_CACHE.set(key, localVal);
+      return localVal;
     }
 
-    return IN_MEMORY_CACHE.get(key) || null;
+    return null;
   }
 
   /**
    * Safely remove an item
    */
   public removeItem(key: string): void {
+    const hadKey = IN_MEMORY_CACHE.has(key) || this.readLocalStorageSafe(key) !== null;
     IN_MEMORY_CACHE.delete(key);
-    if (typeof window === 'undefined' || !window.localStorage) return;
 
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // ignore
+    if (!this.isApplyingRemote && isSharedDbKey(key) && this.writeHook && hadKey) {
+      this.writeHook(key, null);
     }
+
+    this.removeLocalStorageSafe(key);
   }
 
   /**

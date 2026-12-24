@@ -19,8 +19,10 @@ import { regrindService } from '../../services/regrindService';
 import { DateRangeFilter, isDateInSelectedRange } from '../../components/common/DateRangeFilter';
 import { exportRegrindingHistoryExcel } from '../../utils/excelExport';
 import { UnifiedRegrindJobModal } from '../../components/modals/UnifiedRegrindJobModal';
+import { CostEquationCard } from '../../components/common/CostEquationCard';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from '../../utils/statusHelper';
 import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
+import { resolveRecordScrapValuation } from '../../utils/scrapValuation';
 import { useLanguage } from '../../i18n';
 
 export interface UnifiedMasterLogsViewProps {
@@ -259,18 +261,22 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
     }
 
     let csvContent = 'data:text/csv;charset=utf-8,\uFEFF';
-    csvContent += 'No,Status,JobCode,WorkOrder,Date,Line,DieCode,PartCode,PartName,Operator,PreviousLengthMm,GrindRemovedMm,ResultLengthMm,CycleCount,MaxCycles,QCResult,Remarks,NewPrice,RepairCost,NetSaving,SavingPercent\n';
+    csvContent += 'No,Status,JobCode,WorkOrder,Date,Line,DieCode,PartCode,PartName,Operator,PreviousLengthMm,GrindRemovedMm,ResultLengthMm,CycleCount,MaxCycles,QCResult,Remarks,NewPrice,ScrapClassification,RemainingLifePct,ReplacementCostThb,UtilizedValueThb,PrematureScrapLossThb,RepairCost,NetSaving,SavingPercent\n';
 
     filteredHistory.forEach((rec, idx) => {
       const partMaster = partMasterMap.get(rec.partCode);
+      const exchangeRate = storageService.getUsdExchangeRate();
       const canonicalPm = partMaster
         ? resolveCanonicalPartSpecs(partMaster, {
             lineId: rec.lineId,
-            exchangeRate: storageService.getUsdExchangeRate()
+            exchangeRate
           })
         : undefined;
       const isScrapRow = resolveUnifiedStatusKey(rec) === 'SCRAP';
-      const newPrice = rec.replacementCostThb !== undefined
+      const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
+      const newPrice = isScrapRow && scrapVal.replacementCostThb > 0
+        ? scrapVal.replacementCostThb
+        : rec.replacementCostThb !== undefined
         ? rec.replacementCostThb
         : rec.newPartPriceThb !== undefined
         ? rec.newPartPriceThb
@@ -298,6 +304,11 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
         `"${rec.inspectionResult || rec.inspectionStatus || 'PASSED'}"`,
         `"${(rec.note || '').replace(/"/g, '""')}"`,
         newPrice.toFixed(2),
+        isScrapRow ? scrapVal.scrapClassification : '',
+        isScrapRow ? scrapVal.remainingLifePctBeforeScrap.toFixed(1) : '',
+        isScrapRow ? scrapVal.replacementCostThb.toFixed(2) : '',
+        isScrapRow ? scrapVal.utilizedValueThb.toFixed(2) : '',
+        isScrapRow ? scrapVal.prematureScrapLossThb.toFixed(2) : '',
         repairCost.toFixed(2),
         netSaving.toFixed(2),
         savingPercent
@@ -495,7 +506,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
           </button>
         </div>
 
-        {/* Master Log Table - Full 23 Column Engineering Matrix (Stretches to Fill Remaining Height) */}
+        {/* Master Log Table - Full 24 Column Engineering Matrix (Stretches to Fill Remaining Height) */}
         <div className="flex-1 min-h-0 overflow-auto custom-scrollbar rounded-xl border border-white/10 bg-slate-950/40">
           <table className="w-full min-w-max text-left text-[11px] border-collapse">
             <thead className="sticky top-0 z-10 bg-[#090d16] text-slate-300 font-mono border-b border-slate-800 shadow-md">
@@ -518,6 +529,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Grind Time (min)' : 'เวลาเจียร (นาที)'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Labor Cost' : 'ค่าแรง'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'New Price' : 'ราคาซื้อใหม่'}</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap text-rose-300">{isEnglish ? 'Scrap Loss' : 'มูลค่าคัดทิ้ง'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Net Saving' : 'ประหยัดสุทธิ'}</th>
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">Saving %</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Operator' : 'ช่างเจียร'}</th>
@@ -528,7 +540,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             <tbody className="divide-y divide-slate-800/80 bg-slate-950/40 font-mono">
               {filteredHistory.length === 0 ? (
                 <tr>
-                  <td colSpan={23} className="p-8 text-center text-slate-400 font-sans">
+                  <td colSpan={24} className="p-8 text-center text-slate-400 font-sans">
                     <p className="text-sm font-medium">
                       {isEnglish
                         ? 'No regrind or scrap records match your current search or period filters'
@@ -611,7 +623,11 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                     ? rec.laborCostThb
                     : Math.round((laborMinutes / 60) * 180);
 
-                  const newPrice = rec.replacementCostThb !== undefined
+                  const exchangeRate = storageService.getUsdExchangeRate();
+                  const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
+                  const newPrice = isScrapRow && scrapVal.replacementCostThb > 0
+                    ? scrapVal.replacementCostThb
+                    : rec.replacementCostThb !== undefined
                     ? rec.replacementCostThb
                     : rec.newPartPriceThb !== undefined
                     ? rec.newPartPriceThb
@@ -747,8 +763,45 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                     </td>
 
                     {/* 17. New Part Price THB */}
-                    <td className={`px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-rose-300' : 'text-slate-200'}`}>
+                    <td className={`px-2 py-2 text-right font-bold whitespace-nowrap tabular-nums ${isScrapRow ? 'text-amber-300' : 'text-slate-200'}`}>
                       ฿{newPrice.toLocaleString()}
+                    </td>
+
+                    {/* 17.5. Dedicated Scrap Loss Valuation (Premature Loss vs Replacement) */}
+                    <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                      {!isScrapRow ? (
+                        <span className="text-slate-600">—</span>
+                      ) : scrapVal.scrapClassification === 'PREMATURE_SCRAP' ? (
+                        <div className="leading-tight" title={
+                          isEnglish
+                            ? `Premature Scrap · Remaining ${scrapVal.remainingLifePctBeforeScrap}% | Replacement ฿${scrapVal.replacementCostThb.toLocaleString()} | Utilized ฿${scrapVal.utilizedValueThb.toLocaleString()}`
+                            : `ทิ้งก่อนครบอายุ · เหลือ ${scrapVal.remainingLifePctBeforeScrap}% | งบซื้อใหม่ ฿${scrapVal.replacementCostThb.toLocaleString()} | ใช้งานไปแล้ว ฿${scrapVal.utilizedValueThb.toLocaleString()}`
+                        }>
+                          <span className="block font-bold text-rose-400">
+                            ฿{scrapVal.prematureScrapLossThb.toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(scrapVal.prematureScrapLossThb) ? 0 : 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <span className="block text-[9.5px] font-sans text-slate-400">
+                            {isEnglish
+                              ? `New ฿${Math.round(scrapVal.replacementCostThb).toLocaleString()} · ${scrapVal.remainingLifePctBeforeScrap}% left`
+                              : `ซื้อใหม่ ฿${Math.round(scrapVal.replacementCostThb).toLocaleString()} · เหลือ ${scrapVal.remainingLifePctBeforeScrap}%`}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="leading-tight" title={
+                          isEnglish
+                            ? `Normal EOL · Replacement Budget ฿${scrapVal.replacementCostThb.toLocaleString()}`
+                            : `หมดอายุตามรอบปกติ · งบซื้อใหม่ทดแทน ฿${scrapVal.replacementCostThb.toLocaleString()}`
+                        }>
+                          <span className="block font-bold text-amber-300">
+                            {isEnglish ? '฿0 (EOL)' : '฿0 (ครบอายุ)'}
+                          </span>
+                          <span className="block text-[9.5px] font-sans text-slate-400">
+                            {isEnglish
+                              ? `New ฿${Math.round(scrapVal.replacementCostThb).toLocaleString()}`
+                              : `ซื้อใหม่ ฿${Math.round(scrapVal.replacementCostThb).toLocaleString()}`}
+                          </span>
+                        </div>
+                      )}
                     </td>
 
                     {/* 18. Net Saving THB */}
@@ -927,6 +980,57 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                 </span>
               </div>
             </div>
+
+            {(() => {
+              const pm = partMasterMap.get(inspectModalRecord.partCode);
+              const exRate = storageService.getUsdExchangeRate();
+              const canonical = pm
+                ? resolveCanonicalPartSpecs(pm, { lineId: inspectModalRecord.lineId, exchangeRate: exRate })
+                : undefined;
+              const isScrapRec = resolveUnifiedStatusKey(inspectModalRecord) === 'SCRAP';
+              const scrapVal = resolveRecordScrapValuation(inspectModalRecord, pm, exRate);
+              const qty = Math.max(1, inspectModalRecord.quantity || 1);
+              const unitNew = canonical
+                ? canonical.purchasePriceThb
+                : (inspectModalRecord.newPartPriceThb !== undefined ? inspectModalRecord.newPartPriceThb / qty : 0);
+              const totalNew = isScrapRec
+                ? scrapVal.replacementCostThb
+                : inspectModalRecord.replacementCostThb !== undefined
+                ? inspectModalRecord.replacementCostThb
+                : Number((unitNew * qty).toFixed(2));
+              const laborMins = inspectModalRecord.laborTimeMinutes !== undefined
+                ? inspectModalRecord.laborTimeMinutes
+                : Math.round((inspectModalRecord.laborHours !== undefined ? inspectModalRecord.laborHours : 1) * 60);
+              const totalGrind = isScrapRec
+                ? 0
+                : inspectModalRecord.totalTrueCost !== undefined
+                ? inspectModalRecord.totalTrueCost
+                : (inspectModalRecord.laborCostThb !== undefined ? inspectModalRecord.laborCostThb : Math.round((laborMins / 60) * 180)) + (Number(inspectModalRecord.sparePartsCost) || 0);
+              const netSav = isScrapRec
+                ? 0
+                : inspectModalRecord.netSavingThb !== undefined
+                ? inspectModalRecord.netSavingThb
+                : (totalNew > 0 ? Math.max(0, Number((totalNew - totalGrind).toFixed(2))) : 0);
+              const savPct = isScrapRec ? 0 : (totalNew > 0 ? Number(((netSav / totalNew) * 100).toFixed(1)) : 0);
+
+              return (
+                <CostEquationCard
+                  isEnglish={isEnglish}
+                  quantity={qty}
+                  unitNewPriceThb={totalNew > 0 ? totalNew / qty : unitNew}
+                  totalNewPriceThb={totalNew}
+                  totalNewPriceUsd={scrapVal.replacementCostUsd}
+                  totalGrindCostThb={totalGrind}
+                  netSavingThb={netSav}
+                  savingPct={savPct}
+                  isScrapMode={isScrapRec}
+                  scrapClassification={scrapVal.scrapClassification}
+                  remainingLifePctBeforeScrap={scrapVal.remainingLifePctBeforeScrap}
+                  utilizedValueThb={scrapVal.utilizedValueThb}
+                  prematureScrapLossThb={scrapVal.prematureScrapLossThb}
+                />
+              );
+            })()}
 
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs text-slate-300">
               <span className="text-slate-400 block mb-1 font-bold">{isEnglish ? 'Remarks / Notes:' : 'หมายเหตุ / ข้อมูลเพิ่มเติม:'}</span>

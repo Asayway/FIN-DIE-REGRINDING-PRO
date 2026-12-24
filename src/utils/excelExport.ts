@@ -3,6 +3,7 @@ import { ShotEntryRecord, ReplacementRecord, RegrindingRecord, LineActiveConfigu
 import { storageService } from '../services/storageService';
 import { resolveCanonicalPartSpecs } from './partMasterUtils';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from './statusHelper';
+import { resolveRecordScrapValuation, getScrapClassificationLabel } from './scrapValuation';
 
 /**
  * Utility to save an XLSX workbook as a downloadable Excel file
@@ -170,6 +171,11 @@ export function exportRegrindingHistoryExcel(
         'Grind Time (min)',
         'Labor Cost',
         'New Price',
+        'Scrap Classification',
+        'Remaining Life %',
+        'Replacement Cost (THB)',
+        'Utilized Value (THB)',
+        'Premature Scrap Loss (THB)',
         'Net Saving',
         'Saving %',
         'Operator',
@@ -194,6 +200,11 @@ export function exportRegrindingHistoryExcel(
         'เวลาเจียร (นาที)',
         'ค่าแรง',
         'ราคาซื้อใหม่',
+        'ประเภทการคัดทิ้ง',
+        'อายุคงเหลือก่อนทิ้ง (%)',
+        'งบซื้อใหม่ทดแทน (฿)',
+        'มูลค่าที่ใช้งานไปแล้ว (฿)',
+        'มูลค่าสูญเสียก่อนครบอายุ (฿)',
         'ประหยัดสุทธิ',
         'Saving %',
         'ช่างเจียร',
@@ -302,6 +313,27 @@ export function exportRegrindingHistoryExcel(
           : 'Sharpened with CBN #400 wheel')
       : (rawNote || 'ลับคมด้วยหิน CBN #400');
 
+    const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
+    const scrapClassText = isScrapRow
+      ? getScrapClassificationLabel(scrapVal.scrapClassification, isEn)
+      : '-';
+    const scrapRemainPctText = isScrapRow
+      ? String(scrapVal.remainingLifePctBeforeScrap)
+      : '-';
+    const scrapReplaceText = isScrapRow
+      ? formatPlainNumber(scrapVal.replacementCostThb)
+      : '-';
+    const scrapUtilizedText = isScrapRow
+      ? formatPlainNumber(scrapVal.utilizedValueThb)
+      : '-';
+    const scrapPrematureText = isScrapRow
+      ? formatPlainNumber(scrapVal.prematureScrapLossThb)
+      : '-';
+
+    const displayNewPrice = isScrapRow && scrapVal.replacementCostThb > 0
+      ? scrapVal.replacementCostThb
+      : newPrice;
+
     return [
       String(index + 1),
       String(statusMeta.shortLabel || '-'),
@@ -320,7 +352,12 @@ export function exportRegrindingHistoryExcel(
       String(reasonLabel),
       String(laborMinutes),
       formatPlainNumber(laborCost),
-      formatPlainNumber(newPrice),
+      formatPlainNumber(displayNewPrice),
+      scrapClassText,
+      scrapRemainPctText,
+      scrapReplaceText,
+      scrapUtilizedText,
+      scrapPrematureText,
       formatPlainNumber(netSaving),
       String(savingPctRaw),
       String(operator),
@@ -363,6 +400,11 @@ export function exportRegrindingHistoryExcel(
     { wch: 16 }, // Grind Time (min)
     { wch: 14 }, // Labor Cost
     { wch: 14 }, // New Price
+    { wch: 20 }, // Scrap Classification
+    { wch: 18 }, // Remaining Life %
+    { wch: 18 }, // Replacement Cost
+    { wch: 18 }, // Utilized Value
+    { wch: 20 }, // Premature Scrap Loss
     { wch: 14 }, // Net Saving
     { wch: 12 }, // Saving %
     { wch: 24 }, // Operator

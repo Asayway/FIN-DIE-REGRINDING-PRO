@@ -32,6 +32,22 @@ class RegrindService {
 
   constructor() {
     this.ensureInitialized();
+    safeStorage.onRemoteChange(keys => {
+      if (
+        keys.some(
+          k =>
+            k.startsWith('fin_die_') ||
+            k === 'fin_press_part_masters' ||
+            k === 'fin_press_life_standards' ||
+            k === 'fin_press_regrind_standards' ||
+            k === 'fin_press_regrinds' ||
+            k === 'fin_press_spare_stocks' ||
+            k === 'fin_press_settings'
+        )
+      ) {
+        this.notify();
+      }
+    });
   }
 
   private isEnglishMode(): boolean {
@@ -841,18 +857,32 @@ class RegrindService {
             !a ||
             a.id !== b.id ||
             a.jobCode !== b.jobCode ||
+            a.partName !== b.partName ||
+            a.drawingNo !== b.drawingNo ||
             a.status !== b.status ||
             Boolean(a.isEmergency) !== Boolean(b.isEmergency) ||
             a.regrindDate !== b.regrindDate ||
             a.completedDate !== b.completedDate ||
             a.lineId !== b.lineId ||
             a.quantity !== b.quantity ||
+            a.newSpecMm !== b.newSpecMm ||
+            a.nominalLengthMm !== b.nominalLengthMm ||
+            a.scrapLimitMm !== b.scrapLimitMm ||
+            a.minAllowedLengthMm !== b.minAllowedLengthMm ||
+            a.maxAllowedCycles !== b.maxAllowedCycles ||
+            a.remainingRegrindCount !== b.remainingRegrindCount ||
             a.currentLength !== b.currentLength ||
             a.performedBy !== b.performedBy ||
             a.note !== b.note ||
+            a.newPartPriceThb !== b.newPartPriceThb ||
+            a.newPartPriceTotal !== b.newPartPriceTotal ||
             a.totalTrueCost !== b.totalTrueCost ||
             a.netSavingTHB !== b.netSavingTHB ||
-            a.replacementCostThb !== b.replacementCostThb
+            a.netSavingThb !== b.netSavingThb ||
+            a.netSavingPct !== b.netSavingPct ||
+            a.savingPercent !== b.savingPercent ||
+            a.replacementCostThb !== b.replacementCostThb ||
+            a.prematureScrapLossThb !== b.prematureScrapLossThb
           ) {
             hasChanges = true;
             break;

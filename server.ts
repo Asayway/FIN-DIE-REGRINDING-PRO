@@ -1,22 +1,305 @@
+import 'dotenv/config';
 import express from 'express';
+import os from 'os';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-const currentDir = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
+import { LocalJsonDb } from './server/localJsonDb';
+import { isSharedDbKey } from './src/shared/storageKeys';
+
+interface SseClient {
+  id: string;
+  res: express.Response;
+}
+
+function getLanIpv4Addresses(): string[] {
+  const interfaces = os.networkInterfaces();
+  const addresses: string[] = [];
+
+  for (const netList of Object.values(interfaces)) {
+    if (!netList) continue;
+    for (const net of netList) {
+      if (net.family === 'IPv4' && !net.internal) {
+        addresses.push(net.address);
+      }
+    }
+  }
+  return Array.from(new Set(addresses));
+}
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const parsedPort = Number(process.env.PORT);
+  const PORT = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+    ? Math.floor(parsedPort)
+    : 3000;
+  const HOST = process.env.HOST || '0.0.0.0';
 
-  app.use(express.json({ limit: '10mb' }));
+  const db = new LocalJsonDb();
+  const sseClients = new Set<SseClient>();
 
-  // API health endpoint for Fin Die Regrinding & Cost Saving Pro
+  app.use(express.json({ limit: '50mb' }));
+
+  const broadcastSse = (eventName: string, payload: unknown) => {
+    const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.res.write(serialized);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+
+  // Heartbeat keep-alive every 25 seconds so LAN routers/browsers keep SSE open
+  const heartbeatTimer = setInterval(() => {
+    for (const client of sseClients) {
+      try {
+        client.res.write(': ping\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 25_000);
+  if (typeof heartbeatTimer.unref === 'function') {
+    heartbeatTimer.unref();
+  }
+
+  // Health endpoint
   app.get('/api/health', (_req, res) => {
+    const lanIps = getLanIpv4Addresses();
+    const rev = db.getRevisionInfo();
     res.json({
       status: 'ok',
       service: 'Fin Die Regrinding & Cost Saving Management API',
-      version: '2.4.0',
+      version: '2.5.0',
+      port: PORT,
+      revision: rev.revision,
+      updatedAt: rev.updatedAt,
+      lastBackupAt: rev.lastBackupAt,
+      lanUrls: lanIps.map(ip => `http://${ip}:${PORT}`),
       timestamp: new Date().toISOString()
     });
+  });
+
+  // Full DB snapshot
+  app.get('/api/db/snapshot', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(db.getSnapshot());
+  });
+
+  // Lightweight revision probe
+  app.get('/api/db/revision', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(db.getRevisionInfo());
+  });
+
+  // Atomic key-value batch write + SSE broadcast
+  app.post('/api/db/kv', async (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ error: 'Request body must be a JSON object' });
+        return;
+      }
+
+      const rawUpdates = (body as { updates?: unknown }).updates;
+      if (!rawUpdates || typeof rawUpdates !== 'object' || Array.isArray(rawUpdates)) {
+        res.status(400).json({ error: 'updates must be a plain key-value object' });
+        return;
+      }
+
+      const sanitizedUpdates: Record<string, string | null> = {};
+      for (const [key, val] of Object.entries(rawUpdates as Record<string, unknown>)) {
+        if (!isSharedDbKey(key)) {
+          res.status(400).json({ error: `Unsupported storage key: ${key}` });
+          return;
+        }
+        if (val === null) {
+          sanitizedUpdates[key] = null;
+        } else if (typeof val === 'string') {
+          sanitizedUpdates[key] = val;
+        } else {
+          res.status(400).json({ error: `Value for key "${key}" must be a string or null` });
+          return;
+        }
+      }
+
+      const clientId = typeof (body as { clientId?: unknown }).clientId === 'string'
+        ? (body as { clientId: string }).clientId
+        : 'unknown';
+      const ifEmpty = Boolean((body as { ifEmpty?: unknown }).ifEmpty);
+
+      const result = await db.applyUpdates(sanitizedUpdates, { ifEmpty });
+
+      if (result.applied) {
+        broadcastSse('db:patch', {
+          type: 'db:patch',
+          clientId,
+          revision: result.revision,
+          updatedAt: result.updatedAt,
+          updatedKeys: result.updatedKeys,
+          data: result.appliedUpdates
+        });
+      }
+
+      res.json({
+        success: true,
+        applied: result.applied,
+        revision: result.revision,
+        updatedAt: result.updatedAt,
+        updatedKeys: result.updatedKeys
+      });
+    } catch (err: any) {
+      console.error('[API /api/db/kv] Error:', err);
+      res.status(500).json({ error: err?.message || 'Internal database write error' });
+    }
+  });
+
+  // Real-time SSE broadcast stream
+  app.get('/api/db/events', (req, res) => {
+    const clientId = typeof req.query.clientId === 'string' ? req.query.clientId : `anon-${Date.now()}`;
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const client: SseClient = { id: clientId, res };
+    sseClients.add(client);
+
+    const rev = db.getRevisionInfo();
+    res.write(`event: connected\ndata: ${JSON.stringify({ type: 'connected', revision: rev.revision, updatedAt: rev.updatedAt })}\n\n`);
+
+    req.on('close', () => {
+      sseClients.delete(client);
+    });
+  });
+
+  // Server storage status + LAN URLs + backup list
+  app.get('/api/db/status', (_req, res) => {
+    try {
+      const lanIps = getLanIpv4Addresses();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        port: PORT,
+        host: HOST,
+        lanUrls: lanIps.map(ip => `http://${ip}:${PORT}`),
+        stats: db.getDbStats(),
+        backups: db.listBackupsSync()
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to read database status' });
+    }
+  });
+
+  // List available backup files
+  app.get('/api/db/backups', (_req, res) => {
+    try {
+      res.json({
+        backupDir: db.backupDir,
+        backups: db.listBackupsSync()
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to list backups' });
+    }
+  });
+
+  // Download live central database JSON snapshot
+  app.get('/api/db/export', (_req, res) => {
+    try {
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const fileName = `findie-db-export-${stamp}.json`;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(JSON.stringify(db.getFullFilePayload(), null, 2));
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to export database' });
+    }
+  });
+
+  // Download a specific backup file safely
+  app.get('/api/db/backups/:fileName/download', (req, res) => {
+    try {
+      const fileName = typeof req.params.fileName === 'string' ? req.params.fileName.trim() : '';
+      const safePath = db.resolveSafeBackupPath(fileName);
+      res.download(safePath, path.basename(safePath));
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Invalid backup file' });
+    }
+  });
+
+  // Trigger immediate manual backup
+  app.post('/api/db/backup', async (_req, res) => {
+    try {
+      const backup = await db.createManualBackup();
+      res.json({
+        success: true,
+        backup,
+        totalBackups: db.listBackupsSync().length
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Backup failed' });
+    }
+  });
+
+  // Restore from an existing backup file on disk
+  app.post('/api/db/restore', async (req, res) => {
+    try {
+      const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
+      if (!fileName) {
+        res.status(400).json({ error: 'fileName is required' });
+        return;
+      }
+      const result = await db.restoreFromBackup(fileName);
+      if (result.applied) {
+        broadcastSse('db:patch', {
+          type: 'db:patch',
+          clientId: 'server-restore',
+          revision: result.revision,
+          updatedAt: result.updatedAt,
+          updatedKeys: result.updatedKeys,
+          data: result.appliedUpdates
+        });
+      }
+      res.json({
+        success: true,
+        revision: result.revision,
+        updatedAt: result.updatedAt
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to restore backup' });
+    }
+  });
+
+  // Import & restore from an uploaded JSON backup file
+  app.post('/api/db/import', async (req, res) => {
+    try {
+      const backupPayload = req.body?.backup;
+      if (!backupPayload) {
+        res.status(400).json({ error: 'backup JSON payload is required' });
+        return;
+      }
+      const result = await db.importSnapshotData(backupPayload);
+      if (result.applied) {
+        broadcastSse('db:patch', {
+          type: 'db:patch',
+          clientId: 'server-import',
+          revision: result.revision,
+          updatedAt: result.updatedAt,
+          updatedKeys: result.updatedKeys,
+          data: result.appliedUpdates
+        });
+      }
+      res.json({
+        success: true,
+        revision: result.revision,
+        updatedAt: result.updatedAt,
+        restoredKeysCount: result.updatedKeys.length
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to import backup' });
+    }
   });
 
   // Vite development middleware or static production serving
@@ -38,8 +321,19 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Fin Die Regrind Pro] Server running on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    const lanIps = getLanIpv4Addresses();
+    console.log('================================================================');
+    console.log(`[Fin Die Regrind Pro] Central Server running!`);
+    console.log(`  Local URL : http://localhost:${PORT}`);
+    if (lanIps.length > 0) {
+      for (const ip of lanIps) {
+        console.log(`  LAN URL   : http://${ip}:${PORT}   <-- Open from other PCs`);
+      }
+    }
+    console.log(`  DB File   : ${db.dbFile}`);
+    console.log(`  Backups   : ${db.backupDir} (keep max ${db.maxBackupFiles})`);
+    console.log('================================================================');
   });
 }
 
