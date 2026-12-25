@@ -57,6 +57,54 @@ import {
 } from '../utils/partMasterUtils';
 import { parseMaxRegrindCycles } from '../services/partMasterSync';
 import { useLanguage } from '../i18n';
+import piercePunch3dImg from '../assets/images/burring_punch_3d_1798093832680.jpg';
+import ironingPunch3dImg from '../assets/images/ironing_punch_3d_1798094333062.jpg';
+import rowSlitBlade3dImg from '../assets/images/row_slit_blade_3d_1798094723509.jpg';
+import burringPunch3dImg from '../assets/images/burring_punch_cad_3d_1798094981516.jpg';
+import cutOffPunch3dImg from '../assets/images/cut_off_punch_cad_3d_1798095341353.jpg';
+import cutOffDie3dImg from '../assets/images/cut_off_die_cad_3d_1798095341195.jpg';
+import ironingDie3dImg from '../assets/images/ironing_die_cad_3d_1798095821377.jpg';
+import reflarePunch3dImg from '../assets/images/reflare_punch_cad_3d_1798095821975.jpg';
+import sideCutPunchDie3dImg from '../assets/images/side_cut_punch_die_cad_3d_1798096508455.jpg';
+import hitchFeedPin3dImg from '../assets/images/hitch_feed_pin_cad_3d_1798096509682.jpg';
+import slitDie3dImg from '../assets/images/slit_die_cad_3d_1798096862256.jpg';
+import slitPunch3dImg from '../assets/images/slit_punch_cad_3d_1798096861416.jpg';
+import reflareDie3dImg from '../assets/images/reflare_die_cad_3d_1798097619528.jpg';
+import louverPunchU3dImg from '../assets/images/louver_punch_u_fins_3d_1798097984204.jpg';
+import louverPunchL3dImg from '../assets/images/louver_punch_l_fins_3d_1798097985205.jpg';
+import s1PunchA3dImg from '../assets/images/s1_punch_a_3d.jpg';
+import s1PunchB3dImg from '../assets/images/s1_punch_b_3d.jpg';
+import s1PunchC3dImg from '../assets/images/s1_punch_c_3d.jpg';
+import s1PunchD3dImg from '../assets/images/s1_punch_d_3d.jpg';
+import s1PunchE3dImg from '../assets/images/s1_punch_e_3d.jpg';
+import s1PunchF3dImg from '../assets/images/s1_punch_f_3d.jpg';
+import s1PunchG3dImg from '../assets/images/s1_punch_g_3d.jpg';
+import s1PunchH3dImg from '../assets/images/s1_punch_h_3d.jpg';
+import s1DieA3dImg from '../assets/images/s1_die_a_3d.jpg';
+import s1DieB3dImg from '../assets/images/s1_die_b_3d.jpg';
+import s1DieC3dImg from '../assets/images/s1_die_c_3d.jpg';
+import s1DieD3dImg from '../assets/images/s1_die_d_3d.jpg';
+import s1DieE3dImg from '../assets/images/s1_die_e_3d.jpg';
+import s1DieF3dImg from '../assets/images/s1_die_f_3d.jpg';
+import ccPunchA3dImg from '../assets/images/cc_punch_a_3d.jpg';
+import ccPunchB3dImg from '../assets/images/cc_punch_b_3d.jpg';
+import ccPunchC3dImg from '../assets/images/cc_punch_c_3d.jpg';
+import ccPunchD3dImg from '../assets/images/cc_punch_d_3d.jpg';
+import ccPunchE3dImg from '../assets/images/cc_punch_e_3d.jpg';
+import ccPunchF3dImg from '../assets/images/cc_punch_f_3d.jpg';
+import ccDieA3dImg from '../assets/images/cc_die_a_3d.jpg';
+import ccDieB3dImg from '../assets/images/cc_die_b_3d.jpg';
+import ccDieC3dImg from '../assets/images/cc_die_c_3d.jpg';
+import ccDieD3dImg from '../assets/images/cc_die_d_3d.jpg';
+import ccDieE3dImg from '../assets/images/cc_die_e_3d.jpg';
+import ccDieF3dImg from '../assets/images/cc_die_f_3d.jpg';
+import s5PunchA3dImg from '../assets/images/s5_punch_a_3d.jpg';
+import s5PunchB3dImg from '../assets/images/s5_punch_b_3d.jpg';
+import s5PunchC3dImg from '../assets/images/s5_punch_c_3d.jpg';
+import s5PunchD3dImg from '../assets/images/s5_punch_d_3d.jpg';
+import s5DieA3dImg from '../assets/images/s5_die_a_3d.jpg';
+import s5DieB3dImg from '../assets/images/s5_die_b_3d.jpg';
+import s5DieC3dImg from '../assets/images/s5_die_c_3d.jpg';
 
 export interface UnifiedPartMasterRow {
   no: number;
@@ -176,26 +224,203 @@ export const PartMasterView: React.FC = () => {
   const [selectedPartForQrModal, setSelectedPartForQrModal] = useState<UnifiedPartMasterRow | null>(null);
   const [showRegrindOnly, setShowRegrindOnly] = useState(false);
   const [selectedPartForPhoto, setSelectedPartForPhoto] = useState<UnifiedPartMasterRow | null>(null);
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
+  const [editingPhotoCaptionId, setEditingPhotoCaptionId] = useState<string | null>(null);
+  const [photoCaptionDraft, setPhotoCaptionDraft] = useState('');
+  const [confirmDeletePhotoId, setConfirmDeletePhotoId] = useState<string | null>(null);
+  const [isPhotoProcessing, setIsPhotoProcessing] = useState(false);
 
-  const handleUploadPhotoForPart = (partKey: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+  const getPartPrimaryPhoto = (partKey: string) => {
+    const photos = storageService.getPartWorkpiecePhotos(partKey);
+    if (!photos || photos.length === 0) return null;
+    return photos.find(p => p.isPrimary) || photos[0];
+  };
+
+  const openPhotoModal = (item: UnifiedPartMasterRow) => {
+    const primary = getPartPrimaryPhoto(item.partCode);
+    setSelectedPartForPhoto(item);
+    setActivePhotoId(primary?.id || null);
+    setEditingPhotoCaptionId(null);
+    setPhotoCaptionDraft(primary?.caption || '');
+    setConfirmDeletePhotoId(null);
+  };
+
+  const closePhotoModal = () => {
+    setSelectedPartForPhoto(null);
+    setActivePhotoId(null);
+    setEditingPhotoCaptionId(null);
+    setPhotoCaptionDraft('');
+    setConfirmDeletePhotoId(null);
+  };
+
+  const readOptimizedImageDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.onload = (event) => {
+        const rawUrl = event.target?.result as string;
+        if (!rawUrl) {
+          reject(new Error('Empty image data'));
+          return;
+        }
+        if (file.type === 'image/svg+xml' || file.size < 180 * 1024) {
+          resolve(rawUrl);
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve(rawUrl);
+        img.onload = () => {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(rawUrl);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+            const out = canvas.toDataURL(mime, mime === 'image/jpeg' ? 0.85 : undefined);
+            resolve(out.length < rawUrl.length ? out : rawUrl);
+          } catch {
+            resolve(rawUrl);
+          }
+        };
+        img.src = rawUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleUploadPhotoForPart = async (
+    partKey: string,
+    e: React.ChangeEvent<HTMLInputElement>,
+    replacePhotoId?: string
+  ) => {
+    const input = e.target;
+    const files = input.files;
     if (!files || files.length === 0) return;
     const file = files[0];
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
-        storageService.savePartWorkpiecePhoto(partKey, {
+    input.value = '';
+
+    if (!file.type.startsWith('image/')) {
+      showToast(
+        isEn ? 'Please select a valid image file.' : 'กรุณาเลือกไฟล์รูปภาพที่ถูกต้องเท่านั้น',
+        'error'
+      );
+      return;
+    }
+
+    setIsPhotoProcessing(true);
+    try {
+      const base64 = await readOptimizedImageDataUrl(file);
+      if (replacePhotoId) {
+        const updated = storageService.updatePartWorkpiecePhoto(replacePhotoId, {
+          dataUrl: base64,
+          fileName: file.name,
+          uploadedAt: new Date().toISOString()
+        });
+        if (updated) {
+          setActivePhotoId(replacePhotoId);
+          setPhotoVersion(v => v + 1);
+          showToast(
+            isEn ? 'Photo updated successfully.' : 'เปลี่ยนรูปถ่ายชิ้นงานเรียบร้อยแล้ว',
+            'success'
+          );
+        } else {
+          const saved = storageService.savePartWorkpiecePhoto(partKey, {
+            dataUrl: base64,
+            fileName: file.name,
+            caption: isEn ? `Workpiece photo ${partKey}` : `รูปถ่ายชิ้นงาน ${partKey}`,
+            uploadedBy: 'Master Admin',
+            isPrimary: true
+          });
+          setActivePhotoId(saved.id);
+          setPhotoVersion(v => v + 1);
+          showToast(
+            isEn ? 'Photo uploaded successfully.' : 'อัปโหลดรูปถ่ายชิ้นงานเรียบร้อยแล้ว',
+            'success'
+          );
+        }
+      } else {
+        const saved = storageService.savePartWorkpiecePhoto(partKey, {
           dataUrl: base64,
           fileName: file.name,
           caption: isEn ? `Workpiece photo ${partKey}` : `รูปถ่ายชิ้นงาน ${partKey}`,
           uploadedBy: 'Master Admin',
           isPrimary: true
         });
-        storageService.notify();
+        setActivePhotoId(saved.id);
+        setPhotoVersion(v => v + 1);
+        showToast(
+          isEn ? 'Photo uploaded successfully.' : 'อัปโหลดรูปถ่ายชิ้นงานเรียบร้อยแล้ว',
+          'success'
+        );
       }
-    };
-    reader.readAsDataURL(file);
+      setConfirmDeletePhotoId(null);
+    } catch {
+      showToast(
+        isEn ? 'Unable to save photo. Please try again.' : 'ไม่สามารถบันทึกรูปภาพได้ กรุณาลองใหม่อีกครั้ง',
+        'error'
+      );
+    } finally {
+      setIsPhotoProcessing(false);
+    }
+  };
+
+  const handleSavePhotoCaption = (photoId: string) => {
+    const ok = storageService.updatePartWorkpiecePhoto(photoId, {
+      caption: photoCaptionDraft.trim()
+    });
+    if (ok) {
+      setPhotoVersion(v => v + 1);
+      setEditingPhotoCaptionId(null);
+      showToast(
+        isEn ? 'Photo caption updated.' : 'บันทึกคำอธิบายรูปเรียบร้อยแล้ว',
+        'success'
+      );
+    }
+  };
+
+  const handleSetPrimaryPhoto = (partKey: string, photoId: string) => {
+    storageService.setPrimaryPartWorkpiecePhoto(partKey, photoId);
+    setActivePhotoId(photoId);
+    setPhotoVersion(v => v + 1);
+    showToast(
+      isEn ? 'Primary photo updated.' : 'ตั้งเป็นรูปหลักเรียบร้อยแล้ว',
+      'success'
+    );
+  };
+
+  const handleDeletePhotoForPart = (partKey: string, photoId: string) => {
+    const deleted = storageService.deletePartWorkpiecePhoto(photoId);
+    if (deleted) {
+      const remaining = storageService.getPartWorkpiecePhotos(partKey);
+      const nextPrimary = remaining.find(p => p.isPrimary) || remaining[0] || null;
+      setActivePhotoId(nextPrimary?.id || null);
+      setEditingPhotoCaptionId(null);
+      setPhotoCaptionDraft(nextPrimary?.caption || '');
+      setConfirmDeletePhotoId(null);
+      setPhotoVersion(v => v + 1);
+      showToast(
+        isEn ? 'Photo deleted.' : 'ลบรูปถ่ายเรียบร้อยแล้ว',
+        'success'
+      );
+    } else {
+      showToast(
+        isEn ? 'Could not delete photo.' : 'ไม่สามารถลบรูปภาพนี้ได้',
+        'error'
+      );
+    }
   };
 
   // Inline Add New Part Row State (Top of table, no popup)
@@ -253,6 +478,7 @@ export const PartMasterView: React.FC = () => {
       const parsedPrev = parseFloat(prev);
       return Number.isFinite(parsedPrev) && Math.abs(parsedPrev - latestRate) < 1e-6 ? prev : String(latestRate);
     });
+    setPhotoVersion(v => v + 1);
   };
 
   useEffect(() => {
@@ -260,6 +486,485 @@ export const PartMasterView: React.FC = () => {
     const unsub = storageService.subscribe(loadDatabaseData);
     return () => unsub();
   }, []);
+
+  // Auto-seed 3D CAD renders for PIERCE PUNCH and IRONING PUNCH across all lines
+  useEffect(() => {
+    if (partMasters.length === 0) return;
+
+    const loadResizedDataUrl = (assetUrl: string): Promise<string> =>
+      new Promise(resolve => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onerror = () => resolve(assetUrl);
+        img.onload = () => {
+          try {
+            const size = 640;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, size, size);
+              resolve(canvas.toDataURL('image/jpeg', 0.86));
+              return;
+            }
+          } catch {
+            // fallback
+          }
+          resolve(assetUrl);
+        };
+        img.src = assetUrl;
+      });
+
+    let cancelled = false;
+
+    const syncSeeded3dPhotos = async () => {
+      const allPhotos = storageService.getAllPartWorkpiecePhotos();
+
+      // Remove misplaced previous 3D CAD Studio seed from BURRING items if still present
+      partMasters.forEach(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        if (!upperName.includes('BURRING')) return;
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const existingList = allPhotos[cleanKey];
+        if (!Array.isArray(existingList)) return;
+        existingList
+          .filter(p => p.uploadedBy === '3D CAD Studio' && p.fileName === 'burring_punch_3d.jpg')
+          .forEach(p => {
+            storageService.deletePartWorkpiecePhoto(p.id);
+          });
+      });
+
+      // Remove previous Louver Punch U/L CAD Studio seeds so the 4-fin-per-side renders replace them cleanly
+      partMasters.forEach(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        if (!upperName.includes('LOUVER PUNCH')) return;
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const existingList = allPhotos[cleanKey];
+        if (!Array.isArray(existingList)) return;
+        existingList
+          .filter(
+            p =>
+              p.uploadedBy === '3D CAD Studio' &&
+              (p.fileName === 'louver_punch_u_cad_3d.jpg' || p.fileName === 'louver_punch_l_cad_3d.jpg')
+          )
+          .forEach(p => {
+            storageService.deletePartWorkpiecePhoto(p.id);
+          });
+      });
+
+      const latestPhotos = storageService.getAllPartWorkpiecePhotos();
+      let burringV2AlreadySeeded = false;
+      let louverFinsV2AlreadySeeded = false;
+      try {
+        burringV2AlreadySeeded = localStorage.getItem('fin_press_burring_3d_v2_seeded') === '1';
+        louverFinsV2AlreadySeeded = localStorage.getItem('fin_press_louver_fins_v2_seeded') === '1';
+      } catch {
+        burringV2AlreadySeeded = false;
+        louverFinsV2AlreadySeeded = false;
+      }
+
+      const missingPierce = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('PIERCE PUNCH') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingIroning = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('IRONING PUNCH') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingRowSlitBlade = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const isRowSlitBlade = (upperName.includes('ROW SLIT') || upperName.includes('ROW SLID')) && upperName.includes('BLADE');
+        return isRowSlitBlade && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingBurring = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (!upperName.includes('BURRING') || cleanKey.length === 0) return false;
+        const existing = latestPhotos[cleanKey];
+        if (!(cleanKey in latestPhotos)) return true;
+        return !burringV2AlreadySeeded && (!Array.isArray(existing) || existing.length === 0);
+      });
+      const missingCutOffPunch = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('CUT OFF PUNCH') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingCutOffDie = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('CUT OFF DIE') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingIroningDie = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('IRONING DIE') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingReflarePunch = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('REFLARE PUNCH') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingSideCut = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const isSideCut = (upperName.includes('SIDE CUT') || upperName.includes('CUT SIDE')) && (upperName.includes('PUNCH') || upperName.includes('DIE'));
+        return isSideCut && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingHitchFeedPin = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('HITCH FEED PIN') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingSlitDie = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return !upperName.includes('ROW SLIT') && !upperName.includes('ROW SLID') && upperName.includes('SLIT DIE') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingSlitPunch = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return !upperName.includes('ROW SLIT') && !upperName.includes('ROW SLID') && (upperName.includes('SLIT PUNCH') || upperName.includes('SLIT PUNCE')) && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingReflareDie = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return upperName.includes('REFLARE DIE') && cleanKey.length > 0 && !(cleanKey in latestPhotos);
+      });
+      const missingLouverPunchU = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase().trim();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const isLouverU = upperName.includes('LOUVER PUNCH') && (upperName.includes('(U)') || upperName.endsWith(' U') || upperName.endsWith(' UP'));
+        if (!isLouverU || cleanKey.length === 0) return false;
+        const existing = latestPhotos[cleanKey];
+        if (!(cleanKey in latestPhotos)) return true;
+        return !louverFinsV2AlreadySeeded && (!Array.isArray(existing) || existing.length === 0);
+      });
+      const missingLouverPunchL = partMasters.filter(pm => {
+        const upperName = (pm.partName || '').toUpperCase().trim();
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const isLouverL = upperName.includes('LOUVER PUNCH') && (upperName.includes('(L)') || upperName.endsWith(' L') || upperName.endsWith(' DOWN'));
+        if (!isLouverL || cleanKey.length === 0) return false;
+        const existing = latestPhotos[cleanKey];
+        if (!(cleanKey in latestPhotos)) return true;
+        return !louverFinsV2AlreadySeeded && (!Array.isArray(existing) || existing.length === 0);
+      });
+
+      const s1AssetMap: Record<string, { src: string; fileName: string }> = {
+        'DWG-S1-001': { src: s1PunchA3dImg, fileName: 's1_punch_a_3d.jpg' },
+        'DWG-S1-002': { src: s1PunchB3dImg, fileName: 's1_punch_b_3d.jpg' },
+        'DWG-S1-003': { src: s1PunchC3dImg, fileName: 's1_punch_c_3d.jpg' },
+        'DWG-S1-004': { src: s1PunchD3dImg, fileName: 's1_punch_d_3d.jpg' },
+        'DWG-S1-005': { src: s1PunchE3dImg, fileName: 's1_punch_e_3d.jpg' },
+        'DWG-S1-006': { src: s1PunchF3dImg, fileName: 's1_punch_f_3d.jpg' },
+        'DWG-S1-007': { src: s1PunchG3dImg, fileName: 's1_punch_g_3d.jpg' },
+        'DWG-S1-008': { src: s1PunchH3dImg, fileName: 's1_punch_h_3d.jpg' },
+        'DWG-S1-009': { src: s1DieA3dImg, fileName: 's1_die_a_3d.jpg' },
+        'DWG-S1-010': { src: s1DieB3dImg, fileName: 's1_die_b_3d.jpg' },
+        'DWG-S1-011': { src: s1DieC3dImg, fileName: 's1_die_c_3d.jpg' },
+        'DWG-S1-012': { src: s1DieD3dImg, fileName: 's1_die_d_3d.jpg' },
+        'DWG-S1-013': { src: s1DieE3dImg, fileName: 's1_die_e_3d.jpg' },
+        'DWG-S1-014': { src: s1DieF3dImg, fileName: 's1_die_f_3d.jpg' },
+        'DWG-CC-001': { src: ccPunchA3dImg, fileName: 'cc_punch_a_3d.jpg' },
+        'DWG-CC-002': { src: ccPunchB3dImg, fileName: 'cc_punch_b_3d.jpg' },
+        'DWG-CC-003': { src: ccPunchC3dImg, fileName: 'cc_punch_c_3d.jpg' },
+        'DWG-CC-004': { src: ccPunchD3dImg, fileName: 'cc_punch_d_3d.jpg' },
+        'DWG-CC-005': { src: ccPunchE3dImg, fileName: 'cc_punch_e_3d.jpg' },
+        'DWG-CC-006': { src: ccPunchF3dImg, fileName: 'cc_punch_f_3d.jpg' },
+        'DWG-CC-007': { src: ccDieA3dImg, fileName: 'cc_die_a_3d.jpg' },
+        'DWG-CC-008': { src: ccDieB3dImg, fileName: 'cc_die_b_3d.jpg' },
+        'DWG-CC-009': { src: ccDieC3dImg, fileName: 'cc_die_c_3d.jpg' },
+        'DWG-CC-010': { src: ccDieD3dImg, fileName: 'cc_die_d_3d.jpg' },
+        'DWG-CC-011': { src: ccDieE3dImg, fileName: 'cc_die_e_3d.jpg' },
+        'DWG-CC-012': { src: ccDieF3dImg, fileName: 'cc_die_f_3d.jpg' },
+        'DWG-S5-001': { src: s5PunchA3dImg, fileName: 's5_punch_a_3d.jpg' },
+        'DWG-S5-002': { src: s5PunchB3dImg, fileName: 's5_punch_b_3d.jpg' },
+        'DWG-S5-003': { src: s5PunchC3dImg, fileName: 's5_punch_c_3d.jpg' },
+        'DWG-S5-004': { src: s5PunchD3dImg, fileName: 's5_punch_d_3d.jpg' },
+        'DWG-S5-005': { src: s5DieA3dImg, fileName: 's5_die_a_3d.jpg' },
+        'DWG-S5-006': { src: s5DieB3dImg, fileName: 's5_die_b_3d.jpg' },
+        'DWG-S5-007': { src: s5DieC3dImg, fileName: 's5_die_c_3d.jpg' }
+      };
+      const missingS1Parts = partMasters.filter(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        return cleanKey in s1AssetMap && !(cleanKey in latestPhotos);
+      });
+
+      if (
+        missingPierce.length === 0 &&
+        missingIroning.length === 0 &&
+        missingRowSlitBlade.length === 0 &&
+        missingBurring.length === 0 &&
+        missingCutOffPunch.length === 0 &&
+        missingCutOffDie.length === 0 &&
+        missingIroningDie.length === 0 &&
+        missingReflarePunch.length === 0 &&
+        missingSideCut.length === 0 &&
+        missingHitchFeedPin.length === 0 &&
+        missingSlitDie.length === 0 &&
+        missingSlitPunch.length === 0 &&
+        missingReflareDie.length === 0 &&
+        missingLouverPunchU.length === 0 &&
+        missingLouverPunchL.length === 0 &&
+        missingS1Parts.length === 0
+      ) {
+        try {
+          if (!burringV2AlreadySeeded) localStorage.setItem('fin_press_burring_3d_v2_seeded', '1');
+          if (!louverFinsV2AlreadySeeded) localStorage.setItem('fin_press_louver_fins_v2_seeded', '1');
+        } catch {
+          // safe fallback
+        }
+        return;
+      }
+
+      const [
+        pierceDataUrl,
+        ironingDataUrl,
+        rowSlitBladeDataUrl,
+        burringDataUrl,
+        cutOffPunchDataUrl,
+        cutOffDieDataUrl,
+        ironingDieDataUrl,
+        reflarePunchDataUrl,
+        sideCutDataUrl,
+        hitchFeedPinDataUrl,
+        slitDieDataUrl,
+        slitPunchDataUrl,
+        reflareDieDataUrl,
+        louverPunchUDataUrl,
+        louverPunchLDataUrl
+      ] = await Promise.all([
+        missingPierce.length > 0 ? loadResizedDataUrl(piercePunch3dImg) : Promise.resolve(''),
+        missingIroning.length > 0 ? loadResizedDataUrl(ironingPunch3dImg) : Promise.resolve(''),
+        missingRowSlitBlade.length > 0 ? loadResizedDataUrl(rowSlitBlade3dImg) : Promise.resolve(''),
+        missingBurring.length > 0 ? loadResizedDataUrl(burringPunch3dImg) : Promise.resolve(''),
+        missingCutOffPunch.length > 0 ? loadResizedDataUrl(cutOffPunch3dImg) : Promise.resolve(''),
+        missingCutOffDie.length > 0 ? loadResizedDataUrl(cutOffDie3dImg) : Promise.resolve(''),
+        missingIroningDie.length > 0 ? loadResizedDataUrl(ironingDie3dImg) : Promise.resolve(''),
+        missingReflarePunch.length > 0 ? loadResizedDataUrl(reflarePunch3dImg) : Promise.resolve(''),
+        missingSideCut.length > 0 ? loadResizedDataUrl(sideCutPunchDie3dImg) : Promise.resolve(''),
+        missingHitchFeedPin.length > 0 ? loadResizedDataUrl(hitchFeedPin3dImg) : Promise.resolve(''),
+        missingSlitDie.length > 0 ? loadResizedDataUrl(slitDie3dImg) : Promise.resolve(''),
+        missingSlitPunch.length > 0 ? loadResizedDataUrl(slitPunch3dImg) : Promise.resolve(''),
+        missingReflareDie.length > 0 ? loadResizedDataUrl(reflareDie3dImg) : Promise.resolve(''),
+        missingLouverPunchU.length > 0 ? loadResizedDataUrl(louverPunchU3dImg) : Promise.resolve(''),
+        missingLouverPunchL.length > 0 ? loadResizedDataUrl(louverPunchL3dImg) : Promise.resolve('')
+      ]);
+
+      if (cancelled) return;
+
+      const currentPhotos = storageService.getAllPartWorkpiecePhotos();
+      missingPierce.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: pierceDataUrl,
+          fileName: 'pierce_punch_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingIroning.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: ironingDataUrl,
+          fileName: 'ironing_punch_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingRowSlitBlade.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: rowSlitBladeDataUrl,
+          fileName: 'row_slit_blade_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingBurring.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const existing = currentPhotos[cleanKey];
+        if ((cleanKey in currentPhotos) && (burringV2AlreadySeeded || (Array.isArray(existing) && existing.length > 0))) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: burringDataUrl,
+          fileName: 'burring_punch_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingCutOffPunch.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: cutOffPunchDataUrl,
+          fileName: 'cut_off_punch_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingCutOffDie.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: cutOffDieDataUrl,
+          fileName: 'cut_off_die_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingIroningDie.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: ironingDieDataUrl,
+          fileName: 'ironing_die_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingReflarePunch.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: reflarePunchDataUrl,
+          fileName: 'reflare_punch_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingSideCut.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: sideCutDataUrl,
+          fileName: 'side_cut_punch_die_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingHitchFeedPin.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: hitchFeedPinDataUrl,
+          fileName: 'hitch_feed_pin_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingSlitDie.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: slitDieDataUrl,
+          fileName: 'slit_die_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingSlitPunch.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: slitPunchDataUrl,
+          fileName: 'slit_punch_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingReflareDie.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        if (cleanKey in currentPhotos) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: reflareDieDataUrl,
+          fileName: 'reflare_die_cad_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingLouverPunchU.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const existing = currentPhotos[cleanKey];
+        if ((cleanKey in currentPhotos) && (louverFinsV2AlreadySeeded || (Array.isArray(existing) && existing.length > 0))) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: louverPunchUDataUrl,
+          fileName: 'louver_punch_u_fins_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      missingLouverPunchL.forEach(pm => {
+        const cleanKey = (pm.partCode || '').trim().toUpperCase();
+        const existing = currentPhotos[cleanKey];
+        if ((cleanKey in currentPhotos) && (louverFinsV2AlreadySeeded || (Array.isArray(existing) && existing.length > 0))) return;
+        storageService.savePartWorkpiecePhoto(cleanKey, {
+          dataUrl: louverPunchLDataUrl,
+          fileName: 'louver_punch_l_fins_3d.jpg',
+          caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+          uploadedBy: '3D CAD Studio',
+          isPrimary: true
+        });
+      });
+      if (missingS1Parts.length > 0) {
+        const s1Entries = await Promise.all(
+          missingS1Parts.map(async pm => {
+            const cleanKey = (pm.partCode || '').trim().toUpperCase();
+            const asset = s1AssetMap[cleanKey];
+            const dataUrl = await loadResizedDataUrl(asset.src);
+            return { pm, cleanKey, fileName: asset.fileName, dataUrl };
+          })
+        );
+        if (!cancelled) {
+          const latestAfterS1 = storageService.getAllPartWorkpiecePhotos();
+          s1Entries.forEach(({ pm, cleanKey, fileName, dataUrl }) => {
+            if (cleanKey in latestAfterS1) return;
+            storageService.savePartWorkpiecePhoto(cleanKey, {
+              dataUrl,
+              fileName,
+              caption: isEn ? `3D Model — ${pm.partName}` : `โมเดล 3D — ${pm.partName}`,
+              uploadedBy: '3D CAD Studio',
+              isPrimary: true
+            });
+          });
+        }
+      }
+
+      try {
+        localStorage.setItem('fin_press_burring_3d_v2_seeded', '1');
+        localStorage.setItem('fin_press_louver_fins_v2_seeded', '1');
+      } catch {
+        // safe fallback
+      }
+
+      setPhotoVersion(v => v + 1);
+    };
+
+    void syncSeeded3dPhotos();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [partMasters, isEn]);
 
   const convertThbToUsd = (thb: number, rate: number): number =>
     thb > 0 && rate > 0 ? Number((thb / rate).toFixed(2)) : 0;
@@ -1961,19 +2666,43 @@ export const PartMasterView: React.FC = () => {
                         </td>
                         {/* Photo / Spec Cell */}
                         <td className="py-1 px-1 border-r border-[#444444] text-center min-w-[85px] w-24">
-                          <label 
-                            className="flex flex-col items-center justify-center p-1 rounded bg-[#111111] hover:bg-cyan-950 border border-dashed border-[#444444] text-cyan-300 font-mono cursor-pointer w-14 h-10 mx-auto"
-                            title={isEn ? 'Attach workpiece photo' : 'แนบรูปถ่ายงานจริง'}
-                          >
-                            <Camera className="w-3 h-3 text-cyan-400 mb-0.5" />
-                            <span className="text-[8.5px] font-bold">{isEn ? '+ Photo' : '+ ลงรูป'}</span>
-                            <input 
-                              type="file" 
-                              accept="image/*" 
-                              className="hidden" 
-                              onChange={(e) => handleUploadPhotoForPart(item.partCode, e)} 
-                            />
-                          </label>
+                          {(() => {
+                            const primaryPhoto = getPartPrimaryPhoto(item.partCode);
+                            if (primaryPhoto) {
+                              return (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openPhotoModal(item);
+                                  }}
+                                  className="flex flex-col items-center justify-center gap-0.5 cursor-pointer group"
+                                  title={isEn ? 'Manage / edit / delete photo' : 'คลิกเพื่อดู แก้ไข หรือลบรูปถ่าย'}
+                                >
+                                  <div className="w-9 h-9 rounded bg-[#111111] border border-emerald-500/60 overflow-hidden flex items-center justify-center">
+                                    <img src={primaryPhoto.dataUrl} alt={item.partName} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                                  </div>
+                                  <span className="text-[8.5px] px-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-600 font-bold font-mono">
+                                    {isEn ? 'Edit' : 'จัดการรูป'}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <label
+                                className="flex flex-col items-center justify-center p-1 rounded bg-[#111111] hover:bg-cyan-950 border border-dashed border-[#444444] text-cyan-300 font-mono cursor-pointer w-14 h-10 mx-auto"
+                                title={isEn ? 'Attach workpiece photo' : 'แนบรูปถ่ายงานจริง'}
+                              >
+                                <Camera className="w-3 h-3 text-cyan-400 mb-0.5" />
+                                <span className="text-[8.5px] font-bold">{isEn ? '+ Photo' : '+ ลงรูป'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => handleUploadPhotoForPart(item.partCode, e)}
+                                />
+                              </label>
+                            );
+                          })()}
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <input
@@ -2232,19 +2961,43 @@ export const PartMasterView: React.FC = () => {
                         </td>
                         {/* Photo / Spec Cell */}
                         <td className="py-1 px-1 border-r border-[#444444] text-center min-w-[85px] w-24">
-                          <label 
-                            className="flex flex-col items-center justify-center p-1 rounded bg-[#111111] hover:bg-cyan-950 border border-dashed border-[#444444] text-cyan-300 font-mono cursor-pointer w-14 h-10 mx-auto"
-                            title={isEn ? 'Attach workpiece photo' : 'แนบรูปถ่ายงานจริง'}
-                          >
-                            <Camera className="w-3 h-3 text-cyan-400 mb-0.5" />
-                            <span className="text-[8.5px] font-bold">{isEn ? '+ Photo' : '+ ลงรูป'}</span>
-                            <input 
-                              type="file" 
-                              accept="image/*" 
-                              className="hidden" 
-                              onChange={(e) => handleUploadPhotoForPart(item.partCode, e)} 
-                            />
-                          </label>
+                          {(() => {
+                            const primaryPhoto = getPartPrimaryPhoto(item.partCode);
+                            if (primaryPhoto) {
+                              return (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openPhotoModal(item);
+                                  }}
+                                  className="flex flex-col items-center justify-center gap-0.5 cursor-pointer group"
+                                  title={isEn ? 'Manage / edit / delete photo' : 'คลิกเพื่อดู แก้ไข หรือลบรูปถ่าย'}
+                                >
+                                  <div className="w-9 h-9 rounded bg-[#111111] border border-emerald-500/60 overflow-hidden flex items-center justify-center">
+                                    <img src={primaryPhoto.dataUrl} alt={item.partName} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                                  </div>
+                                  <span className="text-[8.5px] px-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-600 font-bold font-mono">
+                                    {isEn ? 'Edit' : 'จัดการรูป'}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <label
+                                className="flex flex-col items-center justify-center p-1 rounded bg-[#111111] hover:bg-cyan-950 border border-dashed border-[#444444] text-cyan-300 font-mono cursor-pointer w-14 h-10 mx-auto"
+                                title={isEn ? 'Attach workpiece photo' : 'แนบรูปถ่ายงานจริง'}
+                              >
+                                <Camera className="w-3 h-3 text-cyan-400 mb-0.5" />
+                                <span className="text-[8.5px] font-bold">{isEn ? '+ Photo' : '+ ลงรูป'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => handleUploadPhotoForPart(item.partCode, e)}
+                                />
+                              </label>
+                            );
+                          })()}
                         </td>
                         <td className="py-1 px-1 border-r border-[#444444]">
                           <div className="space-y-1">
@@ -2547,26 +3300,27 @@ export const PartMasterView: React.FC = () => {
                       {/* Photo / Spec Cell */}
                       <td className="py-1 px-1 border-r border-[#444444] text-center min-w-[85px] w-24">
                         {(() => {
-                          const partPhotos = storageService.getPartWorkpiecePhotos(item.partCode);
-                          const hasPhoto = partPhotos && partPhotos.length > 0;
-                          const photoUrl = hasPhoto
-                            ? partPhotos[0].dataUrl
-                            : (item.partName.includes('PIERCE PUNCH (Ø5)') || item.partCode === 'PB-001'
-                            ? '/public/assets/aistudio/image_4fd6ff61.png'
-                            : null);
+                          void photoVersion;
+                          const primaryPhoto = getPartPrimaryPhoto(item.partCode);
+                          const photoCount = storageService.getPartWorkpiecePhotos(item.partCode).length;
 
-                          if (photoUrl) {
+                          if (primaryPhoto) {
                             return (
                               <div
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedPartForPhoto(item);
+                                  openPhotoModal(item);
                                 }}
                                 className="flex flex-col items-center justify-center gap-0.5 cursor-pointer group"
-                                title={isEn ? 'Click to view full workpiece photo / manage photo' : 'คลิกเพื่อขยายดูรูปภาพจริง / จัดการรูปแนบ'}
+                                title={isEn ? 'Click to view, edit, replace, or delete photo' : 'คลิกเพื่อขยายดู แก้ไข เปลี่ยน หรือลบรูปถ่าย'}
                               >
-                                <div className="w-9 h-9 rounded bg-[#111111] border border-emerald-500/60 overflow-hidden flex items-center justify-center shadow-xs">
-                                  <img src={photoUrl} alt={item.partName} className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                                <div className="w-9 h-9 rounded bg-[#111111] border border-emerald-500/60 overflow-hidden flex items-center justify-center shadow-xs relative">
+                                  <img src={primaryPhoto.dataUrl} alt={item.partName} referrerPolicy="no-referrer" className="w-full h-full object-cover group-hover:scale-110 transition-transform" />
+                                  {photoCount > 1 && (
+                                    <span className="absolute top-0 right-0 px-0.5 text-[7.5px] leading-tight font-mono font-bold bg-black/80 text-cyan-300 rounded-bl">
+                                      {photoCount}
+                                    </span>
+                                  )}
                                 </div>
                                 <span className="text-[8.5px] px-1 py-0.2 rounded bg-emerald-950 text-emerald-300 border border-emerald-600 font-bold font-mono">
                                   {isEn ? '🟢 Photo' : '🟢 มีรูปจริง'}
@@ -2942,60 +3696,272 @@ export const PartMasterView: React.FC = () => {
       {/* 10. REAL WORKPIECE PHOTO VIEWER & UPLOADER MODAL */}
       {/* ======================================================== */}
       {selectedPartForPhoto && (
-        <div 
+        <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn"
-          onClick={() => setSelectedPartForPhoto(null)}
+          onClick={closePhotoModal}
         >
-          <div 
-            className="bg-[#0b101b] border-2 border-cyan-500/50 rounded-2xl p-4 max-w-md w-full text-slate-100 shadow-2xl relative space-y-3"
+          <div
+            className="bg-[#0b101b] border-2 border-cyan-500/50 rounded-2xl p-4 max-w-lg w-full text-slate-100 shadow-2xl relative space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <div className="flex items-center gap-2">
-                <Camera className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-xs font-bold text-white">
+              <div className="flex items-center gap-2 min-w-0">
+                <Camera className="w-4 h-4 text-cyan-400 shrink-0" />
+                <h3 className="text-xs font-bold text-white truncate">
                   {isEn ? `Workpiece Photo: ${selectedPartForPhoto.partName}` : `รูปถ่ายงานจริง: ${selectedPartForPhoto.partName}`}
                 </h3>
               </div>
-              <button 
-                type="button" 
-                onClick={() => setSelectedPartForPhoto(null)}
-                className="p-1 text-slate-400 hover:text-white rounded"
+              <button
+                type="button"
+                onClick={closePhotoModal}
+                className="p-1 text-slate-400 hover:text-white rounded cursor-pointer"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {(() => {
+              void photoVersion;
               const photos = storageService.getPartWorkpiecePhotos(selectedPartForPhoto.partCode);
-              const hasPhoto = photos && photos.length > 0;
-              const photoUrl = hasPhoto ? photos[0].dataUrl : '/public/assets/aistudio/image_4fd6ff61.png';
+              const activePhoto =
+                photos.find(p => p.id === activePhotoId) ||
+                photos.find(p => p.isPrimary) ||
+                photos[0] ||
+                null;
+              const activeIdx = activePhoto ? photos.findIndex(p => p.id === activePhoto.id) : -1;
+
+              if (!activePhoto) {
+                return (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-dashed border-white/20 bg-slate-950/70 h-56 flex flex-col items-center justify-center gap-2 text-slate-400">
+                      <ImageIcon className="w-10 h-10 text-slate-600" />
+                      <p className="text-xs font-medium">
+                        {isEn ? 'No photo uploaded for this part yet' : 'ยังไม่มีรูปถ่ายสำหรับชิ้นงานนี้'}
+                      </p>
+                      <label className="mt-1 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110 shadow">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {isPhotoProcessing
+                            ? (isEn ? 'Uploading...' : 'กำลังอัปโหลด...')
+                            : (isEn ? 'Upload Photo' : 'อัปโหลดรูปถ่าย')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={isPhotoProcessing}
+                          onChange={(e) => handleUploadPhotoForPart(selectedPartForPhoto.partCode, e)}
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[11px] font-mono text-slate-400">
+                        DWG: {selectedPartForPhoto.drawingNo || '-'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={closePhotoModal}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                      >
+                        {isEn ? 'Close' : 'ปิดหน้าต่าง'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              const isEditingCaption = editingPhotoCaptionId === activePhoto.id;
+              const isConfirmingDelete = confirmDeletePhotoId === activePhoto.id;
 
               return (
                 <div className="space-y-3">
-                  <div className="relative rounded-xl overflow-hidden border border-white/15 bg-slate-950 h-56 flex items-center justify-center">
-                    <img src={photoUrl} alt={selectedPartForPhoto.partName} className="max-h-full max-w-full object-contain" />
-                    <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-500/40">
-                      {isEn ? '🟢 Actual Workpiece Photo' : '🟢 รูปภาพถ่ายชิ้นงานจริง (Workpiece Photo)'}
+                  {/* Preview */}
+                  <div className="relative rounded-xl overflow-hidden border border-white/15 bg-slate-950 h-60 flex items-center justify-center">
+                    <img
+                      src={activePhoto.dataUrl}
+                      alt={activePhoto.caption || selectedPartForPhoto.partName}
+                      referrerPolicy="no-referrer"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                    <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/75 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-500/40">
+                      {activePhoto.isPrimary
+                        ? (isEn ? '🟢 Primary Photo' : '🟢 รูปหลัก (Workpiece Photo)')
+                        : (isEn ? `Photo ${activeIdx + 1}/${photos.length}` : `รูปที่ ${activeIdx + 1}/${photos.length}`)}
                     </span>
+                    {!activePhoto.isPrimary && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetPrimaryPhoto(selectedPartForPhoto.partCode, activePhoto.id)}
+                        className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-cyan-950/90 hover:bg-cyan-900 text-cyan-200 border border-cyan-500/50 text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>{isEn ? 'Set Primary' : 'ตั้งเป็นรูปหลัก'}</span>
+                      </button>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                    <span className="text-[11px] font-mono text-slate-400">DWG: {selectedPartForPhoto.drawingNo || '-'}</span>
-                    <label className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110 shadow">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Upload New Photo' : 'อัปโหลดรูปใหม่'}</span>
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        className="hidden" 
-                        onChange={(e) => {
-                          handleUploadPhotoForPart(selectedPartForPhoto.partCode, e);
-                          setSelectedPartForPhoto(null);
-                        }} 
-                      />
-                    </label>
+                  {/* Caption editor */}
+                  <div className="bg-slate-900/70 border border-white/10 rounded-lg px-2.5 py-2">
+                    {isEditingCaption ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={photoCaptionDraft}
+                          onChange={(e) => setPhotoCaptionDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSavePhotoCaption(activePhoto.id);
+                            if (e.key === 'Escape') setEditingPhotoCaptionId(null);
+                          }}
+                          placeholder={isEn ? 'Enter photo caption...' : 'ระบุคำอธิบายรูป...'}
+                          className="flex-1 bg-slate-950 border border-cyan-500/60 rounded px-2 py-1 text-xs text-white focus:outline-none"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSavePhotoCaption(activePhoto.id)}
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>{isEn ? 'Save' : 'บันทึก'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPhotoCaptionId(null)}
+                          className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                          aria-label="Cancel"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs text-slate-200 truncate">
+                            {activePhoto.caption || (isEn ? 'No caption' : 'ไม่มีคำอธิบาย')}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            {activePhoto.fileName || '-'}
+                            {activePhoto.uploadedAt
+                              ? ` · ${new Date(activePhoto.uploadedAt).toLocaleString(isEn ? 'en-GB' : 'th-TH')}`
+                              : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPhotoCaptionId(activePhoto.id);
+                            setPhotoCaptionDraft(activePhoto.caption || '');
+                          }}
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-white/10 text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>{isEn ? 'Edit Note' : 'แก้ไขข้อความ'}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
+
+                  {/* Multi-photo thumbnail strip */}
+                  {photos.length > 1 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {photos.map((p, idx) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setActivePhotoId(p.id);
+                            setEditingPhotoCaptionId(null);
+                            setConfirmDeletePhotoId(null);
+                          }}
+                          className={`relative w-12 h-12 rounded-lg overflow-hidden shrink-0 border-2 cursor-pointer transition-all ${
+                            p.id === activePhoto.id
+                              ? 'border-cyan-400 scale-105'
+                              : p.isPrimary
+                              ? 'border-emerald-500/70'
+                              : 'border-white/15 opacity-75 hover:opacity-100'
+                          }`}
+                          title={p.caption || `Photo ${idx + 1}`}
+                        >
+                          <img src={p.dataUrl} alt={p.caption || ''} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                          {p.isPrimary && (
+                            <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-[7px] font-bold text-center text-white">
+                              {isEn ? 'MAIN' : 'หลัก'}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Action Footer */}
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-rose-500/30 bg-rose-950/25 rounded-lg px-2.5 py-2">
+                      <span className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        {isEn ? 'Delete this photo permanently?' : 'ยืนยันลบรูปนี้ใช่หรือไม่?'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePhotoId(null)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                        >
+                          {isEn ? 'Cancel' : 'ยกเลิก'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhotoForPart(selectedPartForPhoto.partCode, activePhoto.id)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Delete' : 'ยืนยันลบ'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                      <span className="text-[11px] font-mono text-slate-400">
+                        DWG: {selectedPartForPhoto.drawingNo || '-'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePhotoId(activePhoto.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/50 text-rose-300 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Delete' : 'ลบรูป'}</span>
+                        </button>
+                        <label className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 font-bold text-xs flex items-center gap-1 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {isPhotoProcessing
+                              ? (isEn ? 'Saving...' : 'กำลังบันทึก...')
+                              : (isEn ? 'Replace' : 'เปลี่ยนรูป')}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={isPhotoProcessing}
+                            onChange={(e) => handleUploadPhotoForPart(selectedPartForPhoto.partCode, e, activePhoto.id)}
+                          />
+                        </label>
+                        <label className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1 cursor-pointer hover:brightness-110 shadow">
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Add Photo' : 'เพิ่มรูป'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={isPhotoProcessing}
+                            onChange={(e) => handleUploadPhotoForPart(selectedPartForPhoto.partCode, e)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
