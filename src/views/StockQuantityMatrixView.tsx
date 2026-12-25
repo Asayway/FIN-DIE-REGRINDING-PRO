@@ -104,6 +104,8 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
   
   const [isEditing, setIsEditing] = useState(false);
   const [editValues, setEditValues] = useState<Record<string, Partial<PartRepairStockItem>>>({});
+  const [readyInputDrafts, setReadyInputDrafts] = useState<Record<string, string>>({});
+  const cancelReadyEditRef = useRef<string | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
@@ -408,9 +410,10 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
-  // Quick adjust single row ready stock (+1 or -1) preserving delta against (live Queue QC-Passed - active Issued)
-  const handleQuickAdjustReady = (row: ComputedRepairStockRow, delta: number) => {
-    const newQty = Math.max(0, row.readyToUseQty + delta);
+  // Set single row ready stock to an exact non-negative integer, preserving delta against (live Queue QC-Passed - active Issued)
+  const handleSetReadyQty = (row: ComputedRepairStockRow, targetQty: number, labelNote?: string) => {
+    const newQty = Math.max(0, Math.floor(Number.isFinite(targetQty) ? targetQty : 0));
+    if (newQty === row.readyToUseQty) return;
     const nextManualReadyDelta = newQty - (row.liveQueue.completed - row.issuedQty);
     const updatedItem: PartRepairStockItem = {
       id: row.partCode,
@@ -433,12 +436,18 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
     };
 
     storageService.savePartRepairStock(updatedItem);
+    const suffix = labelNote ? ` (${labelNote})` : '';
     setSaveSuccessMsg(
       isEn
-        ? `Updated ready stock "${row.partName}": ${newQty} EA (${delta > 0 ? '+1' : '-1'})`
-        : `ปรับสต็อกพร้อมเบิก "${row.partName}": ${newQty} ชิ้น (${delta > 0 ? '+1' : '-1'})`
+        ? `Updated ready stock "${row.partName}": ${newQty} EA${suffix}`
+        : `ปรับสต็อกพร้อมเบิก "${row.partName}": ${newQty} ชิ้น${suffix}`
     );
     setTimeout(() => setSaveSuccessMsg(null), 3000);
+  };
+
+  // Quick adjust single row ready stock (+1 or -1)
+  const handleQuickAdjustReady = (row: ComputedRepairStockRow, delta: number) => {
+    handleSetReadyQty(row, Math.max(0, row.readyToUseQty + delta), delta > 0 ? '+1' : '-1');
   };
 
   // Start Full Edit Mode
@@ -1225,11 +1234,23 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                       <td className="py-1 px-1.5 text-center border-r border-[#242f44] bg-[#0e1d17] tabular-nums">
                         {isEditing ? (
                           <input
-                            type="number"
-                            min="0"
-                            value={editedRow.readyToUseQty !== undefined ? editedRow.readyToUseQty : row.readyToUseQty}
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            value={
+                              readyInputDrafts[row.partCode] !== undefined
+                                ? readyInputDrafts[row.partCode]
+                                : String(editedRow.readyToUseQty !== undefined ? editedRow.readyToUseQty : row.readyToUseQty)
+                            }
+                            onFocus={(e) => {
+                              const currentVal = editedRow.readyToUseQty !== undefined ? editedRow.readyToUseQty : row.readyToUseQty;
+                              setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: String(currentVal) }));
+                              e.target.select();
+                            }}
                             onChange={(e) => {
-                              const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              const digits = e.target.value.replace(/[^0-9]/g, '');
+                              setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: digits }));
+                              const val = digits === '' ? 0 : Math.max(0, parseInt(digits, 10) || 0);
                               setEditValues(prev => ({
                                 ...prev,
                                 [row.partCode]: {
@@ -1239,7 +1260,14 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                               }));
                               setHasUnsavedChanges(true);
                             }}
-                            className="w-16 bg-[#16271f] border border-emerald-500 text-emerald-300 font-black text-center text-xs py-0.5 focus:outline-none rounded"
+                            onBlur={() => {
+                              setReadyInputDrafts(prev => {
+                                const next = { ...prev };
+                                delete next[row.partCode];
+                                return next;
+                              });
+                            }}
+                            className="w-16 bg-[#16271f] border border-emerald-500 text-emerald-300 font-black text-center text-xs py-0.5 focus:outline-none rounded font-mono tabular-nums"
                           />
                         ) : (
                           <div className="flex flex-col items-center justify-center gap-0.5">
@@ -1248,24 +1276,87 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                                 type="button"
                                 onClick={() => handleQuickAdjustReady(row, -1)}
                                 disabled={row.readyToUseQty <= 0}
-                                className="w-5 h-5 rounded bg-[#16271f] hover:bg-[#1f3a2c] text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer text-xs font-bold"
+                                className="w-5 h-5 rounded bg-[#16271f] hover:bg-[#1f3a2c] text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer text-xs font-bold shrink-0"
                                 title={isEn ? 'Decrease ready stock by 1' : 'เบิกออก / ลดสต็อกพร้อมเบิก 1 ชิ้น'}
                               >
                                 -
                               </button>
-                              <span className={`min-w-[34px] font-black text-xs ${
-                                row.readyToUseQty === 0 
-                                  ? 'text-rose-400 font-black' 
-                                  : row.isBelowSafety 
-                                    ? 'text-amber-400 font-black' 
-                                    : 'text-emerald-300'
-                              }`}>
-                                {row.readyToUseQty}
-                              </span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                aria-label={isEn ? `Ready stock for ${row.partName}` : `จำนวนพร้อมเบิก ${row.partName}`}
+                                title={isEn ? 'Type number freely and press Enter (or click outside) to save' : 'พิมพ์ตัวเลขได้อิสระ แล้วกด Enter หรือคลิกออกเพื่อบันทึก'}
+                                value={
+                                  readyInputDrafts[row.partCode] !== undefined
+                                    ? readyInputDrafts[row.partCode]
+                                    : String(row.readyToUseQty)
+                                }
+                                onFocus={(e) => {
+                                  setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: String(row.readyToUseQty) }));
+                                  e.target.select();
+                                }}
+                                onChange={(e) => {
+                                  const digits = e.target.value.replace(/[^0-9]/g, '');
+                                  setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: digits }));
+                                }}
+                                onBlur={() => {
+                                  if (cancelReadyEditRef.current === row.partCode) {
+                                    cancelReadyEditRef.current = null;
+                                    setReadyInputDrafts(prev => {
+                                      const next = { ...prev };
+                                      delete next[row.partCode];
+                                      return next;
+                                    });
+                                    return;
+                                  }
+                                  const draft = readyInputDrafts[row.partCode];
+                                  setReadyInputDrafts(prev => {
+                                    const next = { ...prev };
+                                    delete next[row.partCode];
+                                    return next;
+                                  });
+                                  if (draft !== undefined && draft.trim() !== '') {
+                                    const parsed = Math.max(0, parseInt(draft, 10) || 0);
+                                    if (parsed !== row.readyToUseQty) {
+                                      const diff = parsed - row.readyToUseQty;
+                                      handleSetReadyQty(row, parsed, `${diff > 0 ? '+' : ''}${diff}`);
+                                    }
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    (e.target as HTMLInputElement).blur();
+                                  } else if (e.key === 'Escape') {
+                                    cancelReadyEditRef.current = row.partCode;
+                                    setReadyInputDrafts(prev => {
+                                      const next = { ...prev };
+                                      delete next[row.partCode];
+                                      return next;
+                                    });
+                                    (e.target as HTMLInputElement).blur();
+                                  } else if (e.key === 'ArrowUp') {
+                                    e.preventDefault();
+                                    const cur = parseInt(readyInputDrafts[row.partCode] ?? String(row.readyToUseQty), 10) || 0;
+                                    setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: String(cur + 1) }));
+                                  } else if (e.key === 'ArrowDown') {
+                                    e.preventDefault();
+                                    const cur = parseInt(readyInputDrafts[row.partCode] ?? String(row.readyToUseQty), 10) || 0;
+                                    setReadyInputDrafts(prev => ({ ...prev, [row.partCode]: String(Math.max(0, cur - 1)) }));
+                                  }
+                                }}
+                                className={`w-12 bg-transparent hover:bg-[#16271f] focus:bg-[#16271f] border border-transparent hover:border-emerald-500/40 focus:border-emerald-400 focus:outline-none rounded px-1 py-0.5 text-center font-black font-mono tabular-nums text-xs transition-colors ${
+                                  row.readyToUseQty === 0
+                                    ? 'text-rose-400'
+                                    : row.isBelowSafety
+                                      ? 'text-amber-400'
+                                      : 'text-emerald-300'
+                                }`}
+                              />
                               <button
                                 type="button"
                                 onClick={() => handleQuickAdjustReady(row, 1)}
-                                className="w-5 h-5 rounded bg-[#16271f] hover:bg-[#1f3a2c] text-emerald-400 flex items-center justify-center transition-colors cursor-pointer text-xs font-bold"
+                                className="w-5 h-5 rounded bg-[#16271f] hover:bg-[#1f3a2c] text-emerald-400 flex items-center justify-center transition-colors cursor-pointer text-xs font-bold shrink-0"
                                 title={isEn ? 'Increase ready stock by 1' : 'เพิ่มสต็อกพร้อมเบิก 1 ชิ้น'}
                               >
                                 +

@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { ShotEntryRecord, ReplacementRecord, RegrindingRecord, LineActiveConfiguration } from '../types';
 import { storageService } from '../services/storageService';
-import { resolveCanonicalPartSpecs } from './partMasterUtils';
+import { findMatchingPartMaster, resolveCanonicalPartSpecs } from './partMasterUtils';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from './statusHelper';
 import { resolveRecordScrapValuation, getScrapClassificationLabel } from './scrapValuation';
 
@@ -147,8 +147,6 @@ export function exportRegrindingHistoryExcel(
 ) {
   const isEn = isEnExport(lang);
   const partMasters = storageService.getPartMasters();
-  const partMasterMap = new Map<string, any>();
-  partMasters.forEach(p => partMasterMap.set(p.partCode, p));
   const exchangeRate = storageService.getUsdExchangeRate();
 
   const headers: string[] = isEn
@@ -217,7 +215,7 @@ export function exportRegrindingHistoryExcel(
   };
 
   const rows: string[][] = records.map((rec, index) => {
-    const partMaster = partMasterMap.get(rec.partCode);
+    const partMaster = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
     const canonicalPm = partMaster
       ? resolveCanonicalPartSpecs(partMaster, {
           lineId: rec.lineId,
@@ -282,11 +280,10 @@ export function exportRegrindingHistoryExcel(
       ? rec.laborCostThb
       : Math.round((laborMinutes / 60) * 180);
 
-    const newPrice = rec.replacementCostThb !== undefined
-      ? rec.replacementCostThb
-      : rec.newPartPriceThb !== undefined
-      ? rec.newPartPriceThb
-      : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+    const explicitNewPrice = Number(rec.replacementCostThb || rec.newPartPriceTotal || rec.newPartPriceThb || 0);
+    const newPrice = explicitNewPrice > 0
+      ? explicitNewPrice
+      : (canonicalPm ? Number((canonicalPm.purchasePriceThb * qty).toFixed(2)) : 0);
 
     const spareCost = isScrapRow ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
     const netSaving = isScrapRow

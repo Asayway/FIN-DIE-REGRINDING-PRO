@@ -15,7 +15,7 @@ import { RegrindWorkTicket, DEFECT_REASON_LABELS } from '../../types/regrind';
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
-import { formatMillionShotsLabel, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
+import { findMatchingPartMaster, formatMillionShotsLabel, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { getUnifiedStatusMeta } from '../../utils/statusHelper';
 import { MoldSurfaceGrinderAnimation } from '../animations/MoldSurfaceGrinderAnimation';
 import { CostEquationCard } from '../common/CostEquationCard';
@@ -113,12 +113,7 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
     : (SHORT_STATUS_LABEL_TH[statusMeta.key] || statusMeta.label);
 
   // Resolve Part Master & Canonical Specs (live source of truth synced with Part Master)
-  const pm = storageService.getPartMasters().find(
-    p =>
-      p.partCode === ticket.partCode ||
-      (p.drawingNumber && p.drawingNumber === ticket.partCode) ||
-      p.partName.trim().toLowerCase() === ticket.partName.trim().toLowerCase()
-  );
+  const pm = findMatchingPartMaster(storageService.getPartMasters(), ticket.partCode, ticket.partName);
   const lifeStd = pm
     ? storageService.getLifeStandards().find(
         l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode

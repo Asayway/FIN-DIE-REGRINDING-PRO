@@ -138,11 +138,19 @@ export class CostSavingCalculationService {
 
       if (maxCycles > 0 && cyclesBefore >= maxCycles) {
         remainingLifeRatio = 0;
-      } else if (totalAllowance > 0.01 && (input.previousLengthMm || 0) > 0) {
-        const remainingBefore = Math.max(0, (input.previousLengthMm || 0) - (input.minAllowedLengthMm || 0));
-        remainingLifeRatio = Math.min(1, Math.max(0, remainingBefore / totalAllowance));
-      } else if (maxCycles > 0) {
-        remainingLifeRatio = Math.min(1, Math.max(0, (maxCycles - cyclesBefore) / maxCycles));
+      } else {
+        const candidateRatios: number[] = [];
+
+        if (totalAllowance > 0.01 && (input.previousLengthMm || 0) > 0) {
+          const remainingBefore = Math.max(0, (input.previousLengthMm || 0) - (input.minAllowedLengthMm || 0));
+          candidateRatios.push(Math.min(1, Math.max(0, remainingBefore / totalAllowance)));
+        }
+
+        if (maxCycles > 0) {
+          candidateRatios.push(Math.min(1, Math.max(0, (maxCycles - cyclesBefore) / maxCycles)));
+        }
+
+        remainingLifeRatio = candidateRatios.length > 0 ? Math.min(...candidateRatios) : 0;
       }
     }
 
@@ -344,14 +352,16 @@ export class CostSavingCalculationService {
     const costVarianceThb = Number((totalRepairCost - estTotal).toFixed(2));
     const costVariancePercentage = estTotal > 0 ? Number((((totalRepairCost - estTotal) / estTotal) * 100).toFixed(2)) : 0;
 
+    const isExplicitlyPassed = input.qualityResult === 'PASS' || input.qualityResult === 'CONDITIONAL';
     const isScrapOrUnrepairable =
       input.qualityResult === 'SCRAP' ||
       Boolean(input.disposeAfterOneUse) ||
-      (typeof input.minAllowedLengthMm === 'number' &&
+      (!isExplicitlyPassed &&
+        typeof input.minAllowedLengthMm === 'number' &&
         input.minAllowedLengthMm > 0 &&
         typeof input.remainingLengthMm === 'number' &&
         input.remainingLengthMm < input.minAllowedLengthMm - 1e-4) ||
-      (input.maxRegrindCount > 0 && input.regrindingNo > input.maxRegrindCount);
+      (!isExplicitlyPassed && input.maxRegrindCount > 0 && input.regrindingNo > input.maxRegrindCount);
 
     // Equivalent new purchase cost
     const newPurchaseEquivalentCost = input.newPurchasePrice;

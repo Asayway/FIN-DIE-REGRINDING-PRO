@@ -21,7 +21,7 @@ import { exportRegrindingHistoryExcel } from '../../utils/excelExport';
 import { UnifiedRegrindJobModal } from '../../components/modals/UnifiedRegrindJobModal';
 import { CostEquationCard } from '../../components/common/CostEquationCard';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from '../../utils/statusHelper';
-import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
+import { findMatchingPartMaster, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { resolveRecordScrapValuation } from '../../utils/scrapValuation';
 import { useLanguage } from '../../i18n';
 
@@ -56,7 +56,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
     if (existingTicket) {
       setEditingTicket(existingTicket);
     } else {
-      const partMaster = partMasterMap.get(rec.partCode);
+      const partMaster = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const isStatusReady = (rec.status as string) === 'READY TO USE' || (rec.status as string) === 'COMPLETED';
       const isStatusScrap = (rec.status as string) === 'SCRAP' || (rec.status as string) === 'SCRAPPED';
       const isEmergencyJob = (rec.status as string) === 'EMERGENCY';
@@ -163,11 +163,9 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
     return Array.from(set);
   }, [historyRecords]);
 
-  // Create a map of part masters for quick lookup
-  const partMasterMap = useMemo(() => {
-    const map = new Map<string, any>();
-    storageService.getPartMasters().forEach(p => map.set(p.partCode, p));
-    return map;
+  // Keep live part masters list for canonical alias/drawing-aware matching
+  const partMasters = useMemo(() => {
+    return storageService.getPartMasters();
   }, [historyRecords]);
 
   const filteredHistory = useMemo(() => {
@@ -264,7 +262,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
     csvContent += 'No,Status,JobCode,WorkOrder,Date,Line,DieCode,PartCode,PartName,Operator,PreviousLengthMm,GrindRemovedMm,ResultLengthMm,CycleCount,MaxCycles,QCResult,Remarks,NewPrice,ScrapClassification,RemainingLifePct,ReplacementCostThb,UtilizedValueThb,PrematureScrapLossThb,RepairCost,NetSaving,SavingPercent\n';
 
     filteredHistory.forEach((rec, idx) => {
-      const partMaster = partMasterMap.get(rec.partCode);
+      const partMaster = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const exchangeRate = storageService.getUsdExchangeRate();
       const canonicalPm = partMaster
         ? resolveCanonicalPartSpecs(partMaster, {
@@ -272,15 +270,15 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             exchangeRate
           })
         : undefined;
+      const qty = Math.max(1, rec.quantity || 1);
       const isScrapRow = resolveUnifiedStatusKey(rec) === 'SCRAP';
       const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
+      const explicitNewPrice = Number(rec.replacementCostThb || rec.newPartPriceTotal || rec.newPartPriceThb || 0);
       const newPrice = isScrapRow && scrapVal.replacementCostThb > 0
         ? scrapVal.replacementCostThb
-        : rec.replacementCostThb !== undefined
-        ? rec.replacementCostThb
-        : rec.newPartPriceThb !== undefined
-        ? rec.newPartPriceThb
-        : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+        : explicitNewPrice > 0
+        ? explicitNewPrice
+        : (canonicalPm ? Number((canonicalPm.purchasePriceThb * qty).toFixed(2)) : 0);
       const repairCost = isScrapRow ? 0 : (rec.cost || 0) + (rec.sparePartsCost || 0);
       const netSaving = isScrapRow ? 0 : (newPrice > 0 ? Math.max(0, newPrice - repairCost) : 0);
       const savingPercent = isScrapRow ? '0% (SCRAP)' : (newPrice > 0 ? ((netSaving / newPrice) * 100).toFixed(1) + '%' : '0%');
@@ -574,7 +572,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                 </tr>
               ) : (
                 filteredHistory.slice(0, tablePageSize).map((rec, idx) => {
-                  const partMaster = partMasterMap.get(rec.partCode);
+                  const partMaster = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
                   const canonicalPm = partMaster
                     ? resolveCanonicalPartSpecs(partMaster, {
                         lineId: rec.lineId,
@@ -625,13 +623,12 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
 
                   const exchangeRate = storageService.getUsdExchangeRate();
                   const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
+                  const explicitNewPrice = Number(rec.replacementCostThb || rec.newPartPriceTotal || rec.newPartPriceThb || 0);
                   const newPrice = isScrapRow && scrapVal.replacementCostThb > 0
                     ? scrapVal.replacementCostThb
-                    : rec.replacementCostThb !== undefined
-                    ? rec.replacementCostThb
-                    : rec.newPartPriceThb !== undefined
-                    ? rec.newPartPriceThb
-                    : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+                    : explicitNewPrice > 0
+                    ? explicitNewPrice
+                    : (canonicalPm ? Number((canonicalPm.purchasePriceThb * qty).toFixed(2)) : 0);
 
                   const spareCost = isScrapRow ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
                   const netSaving = isScrapRow
@@ -982,7 +979,7 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             </div>
 
             {(() => {
-              const pm = partMasterMap.get(inspectModalRecord.partCode);
+              const pm = findMatchingPartMaster(partMasters, inspectModalRecord.partCode, inspectModalRecord.partName);
               const exRate = storageService.getUsdExchangeRate();
               const canonical = pm
                 ? resolveCanonicalPartSpecs(pm, { lineId: inspectModalRecord.lineId, exchangeRate: exRate })

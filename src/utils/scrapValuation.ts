@@ -132,30 +132,8 @@ export function resolveRecordScrapValuation(
     defectReason: rec.defectReason
   });
 
-  // Always prefer computed dual values unless explicit non-zero stored values exist AND match replacement cost
-  const replacementCostThb = computed.replacementCostThb;
-  const hasStoredScrapCalc =
-    rec.scrapClassification !== undefined &&
-    rec.prematureScrapLossThb !== undefined &&
-    Number(rec.remainingLifePctBeforeScrap) >= 0 &&
-    explicitTotalThb > 0;
-
-  if (hasStoredScrapCalc) {
-    const premature = Number(
-      Math.min(replacementCostThb, Math.max(0, Number(rec.prematureScrapLossThb))).toFixed(2)
-    );
-    const utilized = Number(Math.max(0, replacementCostThb - premature).toFixed(2));
-    return {
-      isScrap: true,
-      replacementCostThb,
-      replacementCostUsd: computed.replacementCostUsd,
-      utilizedValueThb: utilized,
-      prematureScrapLossThb: premature,
-      remainingLifePctBeforeScrap: Number(rec.remainingLifePctBeforeScrap ?? computed.remainingLifePctBeforeScrap),
-      scrapClassification: rec.scrapClassification!
-    };
-  }
-
+  // Always return the freshly computed unified min(dimRatio, cycleRatio) valuation
+  // so stale pre-fix stored percentages or premature losses never drift between screens.
   return {
     isScrap: true,
     replacementCostThb: computed.replacementCostThb,

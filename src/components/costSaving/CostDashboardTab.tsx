@@ -46,7 +46,7 @@ import {
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { resolveUnifiedStatusKey, CanonicalStatusKey } from '../../utils/statusHelper';
-import { resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
+import { findMatchingPartMaster, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { buildRepairStockRows } from '../../utils/repairStockSync';
 import { exportManagementReportPDF } from '../../utils/managementReportPdf';
 import { resolveRecordScrapValuation } from '../../utils/scrapValuation';
@@ -370,15 +370,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     }
   };
 
-  // Lookup maps
-  const partMasterMap = useMemo(() => {
-    const map = new Map<string, PartMaster>();
-    partMasters.forEach(pm => {
-      if (pm.partCode) map.set(pm.partCode, pm);
-      if (pm.partName) map.set(pm.partName.trim().toUpperCase(), pm);
-    });
-    return map;
-  }, [partMasters]);
+  // Helper note: use shared findMatchingPartMaster(partMasters, code, name) so legacy FD-* codes resolve to canonical DWG-* pricing.
 
   const activeSelectedDate = useMemo(() => {
     return filters.selectedDate || new Date().toISOString().slice(0, 10);
@@ -507,7 +499,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     let normalEolScrapJobs = 0;
 
     periodFilteredRecords.forEach(rec => {
-      const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const fin = extractRecordFinancials(rec, pm);
       const statusKey = resolveUnifiedStatusKey(rec);
 
@@ -540,14 +532,21 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     let allTimeScrapPieces = 0;
     let allTimeScrapLoss = 0;
     let allTimePrematureScrapLoss = 0;
+    let allTimePrematureScrapJobs = 0;
+    let allTimeNormalEolScrapJobs = 0;
     lineFilteredRecords.forEach(rec => {
       if (resolveUnifiedStatusKey(rec) === 'SCRAP') {
-        const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+        const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
         const fin = extractRecordFinancials(rec, pm);
         allTimeScrapJobs += 1;
         allTimeScrapPieces += fin.qty;
         allTimeScrapLoss += fin.scrapValuation.replacementCostThb;
         allTimePrematureScrapLoss += fin.scrapValuation.prematureScrapLossThb;
+        if (fin.scrapValuation.scrapClassification === 'PREMATURE_SCRAP') {
+          allTimePrematureScrapJobs += 1;
+        } else {
+          allTimeNormalEolScrapJobs += 1;
+        }
       }
     });
 
@@ -577,9 +576,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       allTimeScrapJobs,
       allTimeScrapPieces,
       allTimeScrapLoss,
-      allTimePrematureScrapLoss
+      allTimePrematureScrapLoss,
+      allTimePrematureScrapJobs,
+      allTimeNormalEolScrapJobs
     };
-  }, [periodFilteredRecords, lineFilteredRecords, partMasterMap]);
+  }, [periodFilteredRecords, lineFilteredRecords, partMasters]);
 
   // -------------------------------------------------------------
   // 5. FULL-WIDTH ADAPTIVE TREND CHART SERIES
@@ -593,7 +594,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
 
       records.forEach(rec => {
         if (resolveUnifiedStatusKey(rec) === 'SCRAP') return;
-        const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+        const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
         const fin = extractRecordFinancials(rec, pm);
         avoided += fin.newPrice;
         repair += fin.repairCost;
@@ -701,7 +702,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       trendChartData: series,
       dailyHasNightShift: hasNightShift
     };
-  }, [filters.periodType, filters.year, filters.month, activeSelectedDate, lineFilteredRecords, periodFilteredRecords, partMasterMap, isEn, monthNamesShort]);
+  }, [filters.periodType, filters.year, filters.month, activeSelectedDate, lineFilteredRecords, periodFilteredRecords, partMasters, isEn, monthNamesShort]);
 
   // Compact Line Chips for quick click-filter inside the Full-Width Chart header
   const lineQuickChips = useMemo(() => {
@@ -724,7 +725,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       const line = (rec.lineId || rec.lineLastUsed || 'E1') as ProductionLineId;
       const entry = map.get(line);
       if (!entry) return;
-      const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const fin = extractRecordFinancials(rec, pm);
       entry.jobs += 1;
       entry.saving += fin.netSaving;
@@ -737,7 +738,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       saving: val.saving,
       savingPct: val.newPrice > 0 ? (val.saving / val.newPrice) * 100 : 0
     }));
-  }, [regrindRecords, filters.periodType, filters.year, filters.month, activeSelectedDate, weekBounds, partMasterMap]);
+  }, [regrindRecords, filters.periodType, filters.year, filters.month, activeSelectedDate, weekBounds, partMasters]);
 
   // -------------------------------------------------------------
   // 6. TOP 10 ANALYTICS (COMPUTED TOP 10, DEFAULT COLLAPSED TO TOP 5)
@@ -766,7 +767,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       const partName = (rec.partName || rec.partCode || 'Unknown Part').trim();
       const partCode = (rec.partCode || '').trim();
       const mapKey = partName.toUpperCase();
-      const pm = partMasterMap.get(partCode) || partMasterMap.get(mapKey);
+      const pm = findMatchingPartMaster(partMasters, partCode, partName);
       const fin = extractRecordFinancials(rec, pm);
 
       const cur = map.get(mapKey) || {
@@ -789,7 +790,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       .sort((a, b) => b.jobs - a.jobs || b.pieces - a.pieces || b.totalSaving - a.totalSaving)
       .slice(0, 10)
       .map(item => ({ ...item, lineList: Array.from(item.lines).join(', ') }));
-  }, [topAnalyticsSourceRecords, partMasterMap]);
+  }, [topAnalyticsSourceRecords, partMasters]);
 
   // Top 10 Scrapped Parts (defaults to ALL_TIME independently, switches to PERIOD on filter change)
   const scrapAnalyticsSourceRecords = useMemo(() => {
@@ -818,7 +819,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       const partName = (rec.partName || rec.partCode || 'Unknown Part').trim();
       const partCode = (rec.partCode || '').trim();
       const mapKey = partName.toUpperCase();
-      const pm = partMasterMap.get(partCode) || partMasterMap.get(mapKey);
+      const pm = findMatchingPartMaster(partMasters, partCode, partName);
       const fin = extractRecordFinancials(rec, pm);
       const reason = formatReasonLabel(rec.defectReason, isEn);
 
@@ -854,7 +855,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         const topReason = Array.from(item.reasons.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
         return { ...item, topReason };
       });
-  }, [scrapAnalyticsSourceRecords, partMasterMap, isEn]);
+  }, [scrapAnalyticsSourceRecords, partMasters, isEn]);
 
   // Top 10 Repair & Defect Reasons
   const top10DefectReasons = useMemo(() => {
@@ -873,7 +874,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     const total = topAnalyticsSourceRecords.length;
     topAnalyticsSourceRecords.forEach(rec => {
       const code = (rec.defectReason || 'NORMAL_WEAR').trim();
-      const pm = partMasterMap.get(rec.partCode) || partMasterMap.get((rec.partName || '').trim().toUpperCase());
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const fin = extractRecordFinancials(rec, pm);
       const isScrap = resolveUnifiedStatusKey(rec) === 'SCRAP';
 
@@ -899,7 +900,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         ...item,
         pct: total > 0 ? (item.count / total) * 100 : 0
       }));
-  }, [topAnalyticsSourceRecords, partMasterMap, isEn]);
+  }, [topAnalyticsSourceRecords, partMasters, isEn]);
 
   // Visible slices based on compact Top 5 vs expanded Top 10 toggle
   const visibleRepairedParts = useMemo(
@@ -983,7 +984,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
               const partName = (rec.partName || rec.partCode || 'Unknown Part').trim();
               const partCode = (rec.partCode || '').trim();
               const mapKey = partName.toUpperCase();
-              const pm = partMasterMap.get(partCode) || partMasterMap.get(mapKey);
+              const pm = findMatchingPartMaster(partMasters, partCode, partName);
               const fin = extractRecordFinancials(rec, pm);
               const cur = map.get(mapKey) || {
                 partName,
@@ -1303,6 +1304,12 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
           const displayScrapJobs = hasPeriodScrap
             ? savingSummary.scrapJobs
             : savingSummary.allTimeScrapJobs;
+          const displayPrematureJobs = hasPeriodScrap
+            ? savingSummary.prematureScrapJobs
+            : savingSummary.allTimePrematureScrapJobs;
+          const displayNormalEolJobs = hasPeriodScrap
+            ? savingSummary.normalEolScrapJobs
+            : savingSummary.allTimeNormalEolScrapJobs;
           const displayScrapPieces = hasPeriodScrap
             ? savingSummary.scrapPieces
             : savingSummary.allTimeScrapPieces;
@@ -1391,13 +1398,9 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                 {hasAnyScrap ? (
                   <>
                     <span className="truncate">
-                      {isNormalEolOnly
-                        ? isEn
-                          ? `New ฿${formatScrapThb(displayReplacementCost)} · Normal EOL`
-                          : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ครบอายุปกติ`
-                        : isEn
-                        ? `New ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} pcs`
-                        : `งบซื้อใหม่ ฿${formatScrapThb(displayReplacementCost)} · ${displayScrapPieces} ชิ้น`}
+                      {isEn
+                        ? `Premature ${displayPrematureJobs} · EOL ${displayNormalEolJobs} · New ฿${formatScrapThb(displayReplacementCost)}`
+                        : `ทิ้งก่อนอายุ ${displayPrematureJobs} · ครบอายุ ${displayNormalEolJobs} · งบซื้อใหม่รวม ฿${formatScrapThb(displayReplacementCost)}`}
                     </span>
                     <span
                       className={`whitespace-nowrap shrink-0 ${
@@ -2040,19 +2043,28 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                             {item.partName}
                           </span>
                         </div>
-                        <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-[11.5px]">
-                          <span className="font-bold text-rose-400">
+                        <div className="font-mono tabular-nums shrink-0 flex flex-col items-end leading-tight text-[11px]">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-rose-400">
+                              {isEn
+                                ? `${item.scrapJobs} jobs (${item.scrapPieces} pcs)`
+                                : `${item.scrapJobs} ครั้ง (${item.scrapPieces} ชิ้น)`}
+                            </span>
+                            <span className={hasPremature ? 'text-rose-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                              {hasPremature
+                                ? `฿${Math.round(item.prematureLossThb).toLocaleString()}`
+                                : (isEn ? '฿0 (EOL)' : '฿0 (ครบอายุ)')}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-sans text-slate-400">
                             {isEn
-                              ? `${item.scrapJobs} jobs (${item.scrapPieces} pcs)`
-                              : `${item.scrapJobs} ครั้ง (${item.scrapPieces} ชิ้น)`}
-                          </span>
-                          <span className={hasPremature ? 'text-rose-300 font-semibold' : 'text-amber-300'}>
-                            ฿{Math.round(hasPremature ? item.prematureLossThb : item.lostValueThb).toLocaleString()}
+                              ? `New ฿${Math.round(item.lostValueThb).toLocaleString()}`
+                              : `ซื้อใหม่ ฿${Math.round(item.lostValueThb).toLocaleString()}`}
                           </span>
                         </div>
                       </div>
                       <div className="mt-1 h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
-                        <div className="h-full bg-rose-500 rounded-full" style={{ width: `${barPct}%` }} />
+                        <div className={`h-full rounded-full ${hasPremature ? 'bg-rose-500' : 'bg-amber-400'}`} style={{ width: `${barPct}%` }} />
                       </div>
                     </div>
                   );

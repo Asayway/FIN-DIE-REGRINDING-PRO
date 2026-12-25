@@ -15,7 +15,12 @@ import {
 import { storageService } from './storageService';
 import { ProductionLineId } from '../types';
 import { safeStorage } from './safeStorage';
-import { resolveCanonicalPartSpecs } from '../utils/partMasterUtils';
+import {
+  findMatchingPartMaster,
+  normalizePartLookupKey,
+  resolveCanonicalAliasCode,
+  resolveCanonicalPartSpecs
+} from '../utils/partMasterUtils';
 import { CostSavingCalculationService } from './costSavingCalculationService';
 
 const STORAGE_KEYS = {
@@ -94,10 +99,136 @@ class RegrindService {
         };
         safeStorage.setItem(STORAGE_KEYS.MATRICES, JSON.stringify(matrixMap));
       }
+      // Repair legacy FD-* prices, stale mismatched scrap remarks (e.g. 17.90 vs 18.00 mm),
+      // and recompute scrap valuations using unified min(dimRatio, cycleRatio) rule
+      this.repairLegacyTicketsAndLogs();
       // Ensure all existing & initial queue tickets are mirrored into Master Logs across every status
       this.syncAllQueueTicketsToMasterLogs();
     } catch (e) {
       console.warn('Storage initialization fallback:', e);
+    }
+  }
+
+  public repairLegacyTicketsAndLogs(): void {
+    try {
+      const tickets = this.getQueueTickets();
+      if (!Array.isArray(tickets) || tickets.length === 0) return;
+
+      const partMasters = storageService.getPartMasters();
+      const lifeStandards = storageService.getLifeStandards();
+      const regrindStandards = storageService.getRegrindMasterStandards();
+      const lineConfigs = storageService.getLineConfigs();
+      const exchangeRate = storageService.getUsdExchangeRate();
+
+      let changed = false;
+      const repaired = tickets.map(t => {
+        const pm = findMatchingPartMaster(partMasters, t.partCode, t.partName);
+        const canonical = pm
+          ? resolveCanonicalPartSpecs(pm, {
+              lineId: t.lineId,
+              lifeStd: lifeStandards.find(
+                l => l.configKey?.partCode === pm.partCode || l.partCode === pm.partCode || l.id === pm.partCode
+              ),
+              regrindStd: regrindStandards.find(
+                s => s.partCode === pm.partCode || s.partName.trim().toLowerCase() === pm.partName.trim().toLowerCase()
+              ),
+              lineConfigs,
+              exchangeRate
+            })
+          : undefined;
+
+        const next = { ...t };
+        let rowChanged = false;
+
+        // Backfill canonical unit price if ticket has 0 / missing
+        if (canonical && canonical.purchasePriceThb > 0 && (!next.newPartPricePerUnit || next.newPartPricePerUnit <= 0)) {
+          next.newPartPricePerUnit = canonical.purchasePriceThb;
+          if (canonical.purchasePriceUsd > 0 && !next.newPartPriceUsd) {
+            next.newPartPriceUsd = canonical.purchasePriceUsd;
+          }
+          rowChanged = true;
+        }
+
+        const qty = Math.max(1, next.quantity || 1);
+        const unitPrice = next.newPartPricePerUnit ?? canonical?.purchasePriceThb ?? 0;
+        const nextTotalNew = unitPrice > 0 ? Number((unitPrice * qty).toFixed(2)) : (next.newPartPriceTotal ?? 0);
+        if (unitPrice > 0 && next.newPartPriceTotal !== nextTotalNew) {
+          next.newPartPriceTotal = nextTotalNew;
+          rowChanged = true;
+        }
+
+        const isTicketScrap = Boolean(next.status === 'SCRAP' || next.status === 'CANCELLED' || next.isScrapped);
+        if (isTicketScrap) {
+          const nom = next.nominalLengthMm ?? canonical?.nominalLengthMm ?? 0;
+          const min = next.minAllowedLengthMm ?? canonical?.minAllowedLengthMm ?? 0;
+          const prev = next.previousLengthMm ?? nom;
+          const after = next.lengthAfterGrindMm ?? prev;
+          const maxCyc = next.maxRegrindAllowed ?? canonical?.maxRegrindCount ?? 0;
+          const cycBefore = next.regrindCountBefore ?? 0;
+
+          const scrapVal = CostSavingCalculationService.evaluateScrapCostValuation({
+            unitNewPriceThb: unitPrice,
+            unitNewPriceUsd: next.newPartPriceUsd ?? canonical?.purchasePriceUsd ?? 0,
+            quantity: qty,
+            nominalLengthMm: nom,
+            minAllowedLengthMm: min,
+            previousLengthMm: prev,
+            regrindCountBefore: cycBefore,
+            maxRegrindAllowed: maxCyc,
+            isNonRegrindable: canonical ? (!canonical.regrindAllowed || canonical.disposeAfterOneUse) : false,
+            defectReason: next.defectReason
+          });
+
+          if (
+            next.replacementCostThb !== scrapVal.replacementCostThb ||
+            next.prematureScrapLossThb !== scrapVal.prematureScrapLossThb ||
+            next.scrapClassification !== scrapVal.scrapClassification ||
+            next.remainingLifePctBeforeScrap !== scrapVal.remainingLifePctBeforeScrap
+          ) {
+            next.replacementCostThb = scrapVal.replacementCostThb;
+            next.prematureScrapLossThb = scrapVal.prematureScrapLossThb;
+            next.scrapClassification = scrapVal.scrapClassification;
+            next.remainingLifePctBeforeScrap = scrapVal.remainingLifePctBeforeScrap;
+            rowChanged = true;
+          }
+
+          // Clean stale mismatched scrap remarks (e.g. JOB-047 "17.90 mm ... below Min Spec 18.00 mm" on a 62.40/60.50 mm part)
+          const hasStale1790Note = (str?: string) =>
+            Boolean(str && /17\.90\s*mm/i.test(str) && /18\.00\s*mm/i.test(str) && min > 30);
+
+          if (hasStale1790Note(next.scrapReason) || hasStale1790Note(next.remarks) || hasStale1790Note(next.defectNotes)) {
+            const cleanRemark = this.isEnglishMode()
+              ? `Scrapped (${scrapVal.scrapClassification === 'PREMATURE_SCRAP' ? `Premature · ${scrapVal.remainingLifePctBeforeScrap}% unused` : 'Normal EOL'}): Length ${after.toFixed(2)} mm / Min Spec ${min.toFixed(2)} mm`
+              : `คัดทิ้ง (${scrapVal.scrapClassification === 'PREMATURE_SCRAP' ? `ทิ้งก่อนครบอายุ · เหลือ ${scrapVal.remainingLifePctBeforeScrap}%` : 'หมดอายุตามรอบปกติ'}): ความยาว ${after.toFixed(2)} mm / สเปค Min ${min.toFixed(2)} mm`;
+            if (hasStale1790Note(next.scrapReason)) next.scrapReason = cleanRemark;
+            if (hasStale1790Note(next.remarks)) next.remarks = cleanRemark;
+            if (hasStale1790Note(next.defectNotes)) next.defectNotes = cleanRemark;
+            rowChanged = true;
+          }
+        } else if (nextTotalNew > 0) {
+          const laborCost = Math.round(((next.laborHours !== undefined ? next.laborHours : 1) * 60) / 60 * 180);
+          const spareCost = next.sparePartsCost || 0;
+          const totalCost = next.totalTrueCost !== undefined && next.totalTrueCost > 0
+            ? next.totalTrueCost
+            : laborCost + spareCost;
+          if (next.netSavingTHB === undefined || next.netSavingTHB <= 0) {
+            const netSaving = Math.max(0, Number((nextTotalNew - totalCost).toFixed(2)));
+            next.totalTrueCost = totalCost;
+            next.netSavingTHB = netSaving;
+            next.netSavingPct = Number(((netSaving / nextTotalNew) * 100).toFixed(2));
+            rowChanged = true;
+          }
+        }
+
+        if (rowChanged) changed = true;
+        return next;
+      });
+
+      if (changed) {
+        this.saveQueueTickets(repaired);
+      }
+    } catch (e) {
+      console.warn('Legacy ticket repair warning:', e);
     }
   }
 
@@ -168,14 +299,21 @@ class RegrindService {
   }
 
   public findMasterByPartName(partName: string): ToolingPartMasterItem | undefined {
-    const query = (partName || '').trim().toLowerCase();
+    const raw = (partName || '').trim();
+    const query = raw.toLowerCase();
     if (!query) return undefined;
+    const queryNorm = normalizePartLookupKey(raw);
+    const aliasCode = resolveCanonicalAliasCode(raw, raw)?.toLowerCase();
     const masters = this.getToolingMasters();
-    return masters.find(
-      m =>
-        m.partName.trim().toLowerCase() === query ||
-        m.partCode.trim().toLowerCase() === query ||
-        query.endsWith(`-${m.partCode.trim().toLowerCase()}`)
+    return (
+      masters.find(
+        m =>
+          m.partName.trim().toLowerCase() === query ||
+          m.partCode.trim().toLowerCase() === query ||
+          query.endsWith(`-${m.partCode.trim().toLowerCase()}`) ||
+          (aliasCode && (m.partCode.trim().toLowerCase() === aliasCode || (m.drawingNo || '').trim().toLowerCase() === aliasCode))
+      ) ||
+      masters.find(m => normalizePartLookupKey(m.partName) === queryNorm)
     );
   }
 
@@ -552,7 +690,7 @@ class RegrindService {
     lineConfigs: ReturnType<typeof storageService.getLineConfigs>,
     exchangeRate: number
   ): any {
-    const pm = partMasters.find(p => p.partCode === ticket.partCode || p.partName === ticket.partName);
+    const pm = findMatchingPartMaster(partMasters, ticket.partCode, ticket.partName);
     const canonicalPm = pm
       ? resolveCanonicalPartSpecs(pm, {
           lineId: ticket.lineId,
@@ -563,11 +701,15 @@ class RegrindService {
         })
       : undefined;
     const isTicketScrap = Boolean(ticket.status === 'SCRAP' || ticket.status === 'CANCELLED' || ticket.isScrapped);
-    const calcNewPrice = ticket.newPartPricePerUnit !== undefined
-      ? ticket.newPartPricePerUnit
-      : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
+    const calcNewPrice =
+      ticket.newPartPricePerUnit !== undefined && ticket.newPartPricePerUnit > 0
+        ? ticket.newPartPricePerUnit
+        : (canonicalPm ? canonicalPm.purchasePriceThb : 0);
     const qty = Math.max(1, ticket.quantity || 1);
-    const calcTotalNewPrice = ticket.newPartPriceTotal !== undefined ? ticket.newPartPriceTotal : Number((calcNewPrice * qty).toFixed(2));
+    const calcTotalNewPrice =
+      ticket.newPartPriceTotal !== undefined && ticket.newPartPriceTotal > 0
+        ? ticket.newPartPriceTotal
+        : Number((calcNewPrice * qty).toFixed(2));
 
     const scrapVal = isTicketScrap
       ? CostSavingCalculationService.evaluateScrapCostValuation({
@@ -706,10 +848,10 @@ class RegrindService {
       netSavingTHB: calcNetSaving,
       netSavingPct: isTicketScrap ? 0 : (calcTotalNewPrice > 0 ? Number(((calcNetSaving / calcTotalNewPrice) * 100).toFixed(2)) : 0),
       savingPercent: calcSavingPercent,
-      replacementCostThb: ticket.replacementCostThb ?? scrapVal?.replacementCostThb,
-      prematureScrapLossThb: ticket.prematureScrapLossThb ?? scrapVal?.prematureScrapLossThb,
-      scrapClassification: ticket.scrapClassification ?? scrapVal?.scrapClassification,
-      remainingLifePctBeforeScrap: ticket.remainingLifePctBeforeScrap ?? scrapVal?.remainingLifePctBeforeScrap,
+      replacementCostThb: scrapVal?.replacementCostThb ?? ticket.replacementCostThb,
+      prematureScrapLossThb: scrapVal?.prematureScrapLossThb ?? ticket.prematureScrapLossThb,
+      scrapClassification: scrapVal?.scrapClassification ?? ticket.scrapClassification,
+      remainingLifePctBeforeScrap: scrapVal?.remainingLifePctBeforeScrap ?? ticket.remainingLifePctBeforeScrap,
       surfaceRoughnessRa: ticket.surfaceRoughnessRa || 0.12,
       hardnessHrc: ticket.hardnessHrc || 62.0,
       inspectionResult: inspectionRes,

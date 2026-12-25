@@ -4,6 +4,8 @@ import { CostSavingCalculationService } from './costSavingCalculationService';
 import {
   extractNumericTokens,
   millionToShots,
+  normalizePartLookupKey,
+  resolveCanonicalAliasCode,
   resolveCanonicalPartSpecs
 } from '../utils/partMasterUtils';
 
@@ -59,6 +61,17 @@ export const matchesPartIdentity = (
     if (recCode === pmDrawing || recCode.endsWith(`-${pmDrawing}`)) return true;
   }
   if (recName && pmName && recName === pmName) {
+    return true;
+  }
+
+  const aliasCode = resolveCanonicalAliasCode(recordCode, recordName);
+  if (aliasCode && (pmCode === aliasCode || pmDrawing === aliasCode)) {
+    return true;
+  }
+
+  const recNameNorm = normalizePartLookupKey(recordName);
+  const pmNameNorm = normalizePartLookupKey(pm.partName);
+  if (recNameNorm && pmNameNorm && recNameNorm === pmNameNorm) {
     return true;
   }
   return false;

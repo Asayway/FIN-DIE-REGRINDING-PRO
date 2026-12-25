@@ -482,3 +482,180 @@ export const resolveCanonicalPartSpecs = (
     applicableLines
   };
 };
+
+/**
+ * Canonical mapping from legacy queue/2D-layout codes (FD-*) and stripped names
+ * to canonical Part Master drawing codes (DWG-*).
+ */
+export const LEGACY_PART_ALIAS_TO_CANONICAL: Record<string, string> = {
+  'FD-P7-BURR': 'DWG-PB-004',
+  'BURRINGØ7': 'DWG-PB-004',
+  'BURRINGPUNCHØ7': 'DWG-PB-004',
+  'FD-P7-SLIT-BLADE': 'DWG-RS-001',
+  'ROWSLITBLADEØ7': 'DWG-RS-001',
+  'FD-P5-PIERCE': 'DWG-PB-001',
+  'PIERCEØ5': 'DWG-PB-001',
+  'PIERCEPUNCHØ5': 'DWG-PB-001',
+  'FD-P7-PIERCE': 'DWG-PB-002',
+  'PIERCEØ7': 'DWG-PB-002',
+  'PIERCEPUNCHØ7': 'DWG-PB-002',
+  'FD-P5-BURR': 'DWG-PB-003',
+  'BURRINGØ5': 'DWG-PB-003',
+  'BURRINGPUNCHØ5': 'DWG-PB-003',
+  'FD-P5-SLIT-A': 'DWG-RS-002',
+  'ROWSLITBLADEØ5A': 'DWG-RS-002',
+  'FD-P5-SLIT-B': 'DWG-RS-003',
+  'ROWSLITBLADEØ5B': 'DWG-RS-003',
+  'FD-P7-SIDECUT-P': 'DWG-SC-002',
+  'SIDECUTPUNCHØ7': 'DWG-SC-002',
+  'FD-P7-SIDECUT-D': 'DWG-SC-004',
+  'SIDECUTDIEØ7': 'DWG-SC-004',
+  'FD-P5-SIDECUT-P': 'DWG-SC-001',
+  'SIDECUTPUNCHØ5': 'DWG-SC-001',
+  'FD-P5-SIDECUT-D': 'DWG-SC-003',
+  'SIDECUTDIEØ5': 'DWG-SC-003',
+  'FD-P7-CUTOFF-P': 'DWG-CO-004',
+  'CUTOFFPUNCHØ7': 'DWG-CO-004',
+  'FD-P7-CUTOFF-D': 'DWG-CO-006',
+  'CUTOFFDIEØ7': 'DWG-CO-006'
+};
+
+export const normalizePartLookupKey = (raw?: string | null): string =>
+  String(raw || '')
+    .toUpperCase()
+    .replace(/[\s()\-_/.,]+/g, '')
+    .trim();
+
+export const resolveCanonicalAliasCode = (
+  partCode?: string | null,
+  partName?: string | null
+): string | undefined => {
+  const codeUpper = String(partCode || '').trim().toUpperCase();
+  if (codeUpper && LEGACY_PART_ALIAS_TO_CANONICAL[codeUpper]) {
+    return LEGACY_PART_ALIAS_TO_CANONICAL[codeUpper];
+  }
+  const codeNorm = normalizePartLookupKey(partCode);
+  if (codeNorm && LEGACY_PART_ALIAS_TO_CANONICAL[codeNorm]) {
+    return LEGACY_PART_ALIAS_TO_CANONICAL[codeNorm];
+  }
+  const nameNorm = normalizePartLookupKey(partName);
+  if (nameNorm && LEGACY_PART_ALIAS_TO_CANONICAL[nameNorm]) {
+    return LEGACY_PART_ALIAS_TO_CANONICAL[nameNorm];
+  }
+  return undefined;
+};
+
+/**
+ * Shared canonical Part Master matcher across Modal, Master Logs, Dashboard,
+ * Regrind Service, and Excel/CSV export.
+ */
+export function findMatchingPartMaster(
+  partMasters: PartMaster[],
+  partCode?: string | null,
+  partName?: string | null
+): PartMaster | undefined {
+  if (!Array.isArray(partMasters) || partMasters.length === 0) return undefined;
+
+  const codeUpper = String(partCode || '').trim().toUpperCase();
+  const nameUpper = String(partName || '').trim().toUpperCase();
+  const codeNorm = normalizePartLookupKey(partCode);
+  const nameNorm = normalizePartLookupKey(partName);
+
+  // 1. Exact partCode or drawingNumber match
+  if (codeUpper) {
+    const exactCode = partMasters.find(pm => {
+      const pmCode = String(pm.partCode || '').trim().toUpperCase();
+      const pmDwg = String(pm.drawingNumber || '').trim().toUpperCase();
+      return pmCode === codeUpper || (pmDwg && pmDwg === codeUpper);
+    });
+    if (exactCode) return exactCode;
+
+    // 2. Stripped prefix match (e.g. "E1-DWG-PB-004" ends with "-DWG-PB-004")
+    const suffixMatch = partMasters.find(pm => {
+      const pmCode = String(pm.partCode || '').trim().toUpperCase();
+      const pmDwg = String(pm.drawingNumber || '').trim().toUpperCase();
+      return (
+        (pmCode && codeUpper.endsWith(`-${pmCode}`)) ||
+        (pmDwg && codeUpper.endsWith(`-${pmDwg}`))
+      );
+    });
+    if (suffixMatch) return suffixMatch;
+  }
+
+  // 3. Explicit legacy FD-* / stripped-name alias map
+  const aliasCode = resolveCanonicalAliasCode(partCode, partName);
+  if (aliasCode) {
+    const aliasMatch = partMasters.find(pm => {
+      const pmCode = String(pm.partCode || '').trim().toUpperCase();
+      const pmDwg = String(pm.drawingNumber || '').trim().toUpperCase();
+      return pmCode === aliasCode || (pmDwg && pmDwg === aliasCode);
+    });
+    if (aliasMatch) return aliasMatch;
+  }
+
+  // 4. Exact uppercase partName match
+  if (nameUpper) {
+    const exactName = partMasters.find(
+      pm => String(pm.partName || '').trim().toUpperCase() === nameUpper
+    );
+    if (exactName) return exactName;
+  }
+
+  // 5. Punctuation/whitespace/parentheses-normalized match
+  if (nameNorm || codeNorm) {
+    const normMatch = partMasters.find(pm => {
+      const pmNameNorm = normalizePartLookupKey(pm.partName);
+      return (
+        (nameNorm && pmNameNorm === nameNorm) ||
+        (codeNorm && pmNameNorm === codeNorm)
+      );
+    });
+    if (normMatch) return normMatch;
+  }
+
+  return undefined;
+}
+
+export function findMatchingCostMaster<T extends { partNo?: string; drawingNo?: string; partName?: string }>(
+  costMasters: T[],
+  partCode?: string | null,
+  partName?: string | null
+): T | undefined {
+  if (!Array.isArray(costMasters) || costMasters.length === 0) return undefined;
+
+  const codeUpper = String(partCode || '').trim().toUpperCase();
+  const nameNorm = normalizePartLookupKey(partName);
+
+  if (codeUpper) {
+    const exact = costMasters.find(m => {
+      const no = String(m.partNo || '').trim().toUpperCase();
+      const dwg = String(m.drawingNo || '').trim().toUpperCase();
+      return no === codeUpper || (dwg && dwg === codeUpper);
+    });
+    if (exact) return exact;
+
+    const suffix = costMasters.find(m => {
+      const no = String(m.partNo || '').trim().toUpperCase();
+      const dwg = String(m.drawingNo || '').trim().toUpperCase();
+      return (no && codeUpper.endsWith(`-${no}`)) || (dwg && codeUpper.endsWith(`-${dwg}`));
+    });
+    if (suffix) return suffix;
+  }
+
+  const aliasCode = resolveCanonicalAliasCode(partCode, partName);
+  if (aliasCode) {
+    const aliasMatch = costMasters.find(m => {
+      const no = String(m.partNo || '').trim().toUpperCase();
+      const dwg = String(m.drawingNo || '').trim().toUpperCase();
+      return no === aliasCode || (dwg && dwg === aliasCode);
+    });
+    if (aliasMatch) return aliasMatch;
+  }
+
+  if (nameNorm) {
+    return costMasters.find(m => normalizePartLookupKey(m.partName) === nameNorm);
+  }
+
+  return undefined;
+}
+

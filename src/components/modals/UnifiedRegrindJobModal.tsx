@@ -32,7 +32,7 @@ import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
 import { costSavingService } from '../../services/costSavingService';
 import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
-import { formatMillionShotsLabel, resolveCanonicalPartSpecs, resolveApplicableLinesFromMaster } from '../../utils/partMasterUtils';
+import { findMatchingPartMaster, formatMillionShotsLabel, resolveCanonicalPartSpecs, resolveApplicableLinesFromMaster } from '../../utils/partMasterUtils';
 import { CostEquationCard } from '../common/CostEquationCard';
 import { useLanguage } from '../../i18n';
 
@@ -202,12 +202,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     const lineConfigs = storageService.getLineConfigs();
     const exchangeRate = storageService.getUsdExchangeRate();
 
-    const pm = (partCode
-      ? partMasters.find(p => p.partCode === partCode || (p.drawingNumber && p.drawingNumber === partCode))
-      : undefined) ||
-      (partName
-        ? partMasters.find(p => p.partName.trim().toLowerCase() === partName.trim().toLowerCase())
-        : undefined);
+    const pm = findMatchingPartMaster(partMasters, partCode, partName);
 
     if (pm) {
       const lifeStd = lifeStandards.find(
@@ -324,12 +319,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       const regrindStdList = storageService.getRegrindMasterStandards();
       const lineCfgList = storageService.getLineConfigs();
       const exRate = storageService.getUsdExchangeRate();
-      const livePm = pmList.find(
-        p =>
-          p.partCode === existingTicket.partCode ||
-          (p.drawingNumber && p.drawingNumber === existingTicket.partCode) ||
-          p.partName.trim().toLowerCase() === existingTicket.partName.trim().toLowerCase()
-      );
+      const livePm = findMatchingPartMaster(pmList, existingTicket.partCode, existingTicket.partName);
       const liveCanonical = livePm
         ? resolveCanonicalPartSpecs(livePm, {
             lineId: existingLine,
@@ -379,11 +369,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       if (!initialLineId && hasExplicitPart) {
         const partMasters = storageService.getPartMasters();
         const lineConfigs = storageService.getLineConfigs();
-        const explicitPm = partMasters.find(
-          p =>
-            (initialPartCode && p.partCode === initialPartCode) ||
-            (initialPartName && p.partName.trim().toLowerCase() === initialPartName.trim().toLowerCase())
-        );
+        const explicitPm = findMatchingPartMaster(partMasters, initialPartCode, initialPartName);
         if (explicitPm) {
           const applicable = resolveApplicableLinesFromMaster(explicitPm, lineConfigs);
           if (applicable.length > 0) {
@@ -682,9 +668,15 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     : Math.max(0, Math.min(cycleRemaining, dimRemaining));
   const remainingWearMm = Number(Math.max(0, resultLengthMm - minAllowedLengthMm).toFixed(2));
   const totalWearRangeMm = Number(Math.max(0.01, nominalLengthMm - minAllowedLengthMm).toFixed(2));
-  const remainingPercent = (!isPartSelected || isUnderMinLength || isOverMaxCycle || isNonRegrindablePart || isBeforeGrindExceedsNewSpec)
+  const dimRemainingRatio = totalWearRangeMm > 0
+    ? Math.min(1, Math.max(0, remainingWearMm / totalWearRangeMm))
+    : 1;
+  const cycleRemainingRatio = maxRegrindAllowed > 0
+    ? Math.min(1, Math.max(0, (maxRegrindAllowed - regrindCountBefore) / maxRegrindAllowed))
+    : 1;
+  const remainingPercent = (!isPartSelected || isUnderMinLength || isOverMaxCycle || isNonRegrindablePart || isBeforeGrindExceedsNewSpec || (maxRegrindAllowed > 0 && regrindCountBefore >= maxRegrindAllowed))
     ? 0
-    : Math.min(100, Math.max(0, (remainingWearMm / totalWearRangeMm) * 100));
+    : Number((Math.min(dimRemainingRatio, cycleRemainingRatio) * 100).toFixed(1));
 
   // Live 5-Step True Cost & Savings Engine (automatically zeroes out repair & saving in SCRAP mode)
   const liveCostResult = useMemo(() => {
@@ -800,7 +792,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     const resolvedLaborHours = isScrap ? 0 : (laborHours > 0 ? laborHours : 0.5);
 
     let cleanRemarks = remarks;
-    if (!isScrap && isStartImmediate && typeof cleanRemarks === 'string' && (cleanRemarks.includes('ยกเลิก / คัดทิ้ง') || cleanRemarks.includes('Cancelled / Scrapped'))) {
+    if (!isScrap && typeof cleanRemarks === 'string' && (cleanRemarks.includes('ยกเลิก / คัดทิ้ง') || cleanRemarks.includes('Cancelled / Scrapped'))) {
       cleanRemarks = cleanRemarks.replace(/(?:ยกเลิก\s*\/\s*คัดทิ้ง|Cancelled\s*\/\s*Scrapped).*?(?:\||$)/g, '').trim();
     }
 

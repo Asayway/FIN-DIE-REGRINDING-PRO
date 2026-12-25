@@ -12,7 +12,7 @@ import { safeStorage } from './safeStorage';
 import { storageService } from './storageService';
 import { MOLD_DIE_MASTER_ITEMS_2025 } from '../data/moldDieMasterData';
 import { CostSavingCalculationService } from './costSavingCalculationService';
-import { resolveCanonicalPartSpecs } from '../utils/partMasterUtils';
+import { resolveCanonicalPartSpecs, findMatchingCostMaster } from '../utils/partMasterUtils';
 import * as XLSX from 'xlsx';
 
 const STORAGE_KEYS = {
@@ -72,9 +72,93 @@ class CostSavingService {
       if (!safeStorage.getItem(STORAGE_KEYS.REGRIND_TRANSACTIONS)) {
         const initialTx = this.generateInitialTransactions();
         safeStorage.setItem(STORAGE_KEYS.REGRIND_TRANSACTIONS, JSON.stringify(initialTx));
+      } else {
+        this.repairLegacyTransactions();
       }
     } catch (e) {
       console.warn('CostSavingService storage init warning:', e);
+    }
+  }
+
+  private repairLegacyTransactions() {
+    try {
+      const raw = safeStorage.getItem(STORAGE_KEYS.REGRIND_TRANSACTIONS);
+      if (!raw) return;
+      const list: RegrindingTransactionItem[] = JSON.parse(raw);
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      const masters = this.getPartCostMasters();
+      let changed = false;
+
+      const repaired = list.map(tx => {
+        const isPassed = tx.qualityResult === 'PASS' || tx.qualityResult === 'CONDITIONAL';
+        if (!isPassed) return tx;
+        const hasFalselyZeroedScrap =
+          tx.netSaving === 0 &&
+          (tx.totalRepairCost === 0 || (tx.fairAssumptions || '').includes('SCRAP'));
+        if (!hasFalselyZeroedScrap) return tx;
+
+        const partMaster = findMatchingCostMaster(masters, tx.partNo, tx.partName);
+        if (!partMaster || !partMaster.newPurchasePrice) return tx;
+
+        const calc = CostSavingCalculationService.computeTransactionMetrics({
+          actualMachineHours: tx.actualMachineHours || 0,
+          actualSetupHours: tx.actualSetupHours || 0,
+          actualLaborHours: tx.actualLaborHours ?? tx.laborHours ?? 0,
+          laborHours: tx.laborHours ?? tx.actualLaborHours ?? 0,
+          machineCostRateRef: tx.machineCostRateRef || 0,
+          laborRateRef: tx.laborRateRef || 0,
+          includesLaborInMachineRate: tx.includesLaborInMachineRate,
+          actualConsumablesCost: tx.actualConsumablesCost,
+          actualExternalRepairCost: tx.actualExternalRepairCost,
+          actualTransportationCost: tx.actualTransportationCost ?? tx.transportationCost,
+          actualQcCost: tx.actualQcCost,
+          sparePartsCost: tx.sparePartsCost,
+          otherCost: tx.otherDirectCost ?? tx.otherCost,
+          estimatedTotalRepairCost: tx.estimatedTotalRepairCost,
+          downtimeCost: tx.downtimeCost || 0,
+          qualityLossCost: tx.qualityLossCost || 0,
+          newPurchasePrice: partMaster.newPurchasePrice,
+          expectedNewToolLife: partMaster.expectedNewToolLife,
+          actualNewToolLife: partMaster.actualNewToolLife,
+          expectedLifeAfterRepair: tx.expectedLifeAfterRepair || 1_500_000,
+          actualLifeAfterRepair: tx.actualLifeAfterRepair,
+          regrindingNo: tx.regrindingNo || 1,
+          maxRegrindCount: partMaster.maxRegrindCount,
+          nominalLengthMm: partMaster.nominalLengthMm,
+          minAllowedLengthMm: partMaster.minAllowedLengthMm,
+          remainingLengthMm: tx.remainingLengthMm,
+          disposeAfterOneUse: false,
+          qualityResult: tx.qualityResult
+        });
+
+        changed = true;
+        return {
+          ...tx,
+          machineCost: calc.machineCost,
+          laborCost: calc.laborCost,
+          directRepairCost: calc.directRepairCost,
+          repairCost: calc.directRepairCost,
+          totalRepairCost: calc.totalRepairCost,
+          newPurchaseEquivalentCost: calc.newPurchaseEquivalentCost,
+          grossSaving: calc.grossSaving,
+          netSaving: calc.netSaving,
+          savingPercentage: calc.savingPercentage,
+          costPerShotNewTool: calc.newToolCostPerShot,
+          costPerShotRegrind: calc.regrindingCostPerShot,
+          fairTargetShots: calc.fairTargetShots,
+          fairNewToolCost: calc.fairNewToolCost,
+          fairRegrindEquivalentCost: calc.fairRegrindEquivalentCost,
+          fairNormalizedSaving: calc.fairNormalizedSaving,
+          fairAssumptions: calc.fairAssumptions
+        };
+      });
+
+      if (changed) {
+        safeStorage.setItem(STORAGE_KEYS.REGRIND_TRANSACTIONS, JSON.stringify(repaired));
+      }
+    } catch (e) {
+      console.warn('CostSavingService legacy tx repair warning:', e);
     }
   }
 
@@ -584,9 +668,9 @@ class CostSavingService {
     }
   }
 
-  public getPartCostMasterByPartNo(partNo: string): PartCostMasterItem | undefined {
+  public getPartCostMasterByPartNo(partNo: string, partName?: string): PartCostMasterItem | undefined {
     const list = this.getPartCostMasters();
-    return list.find(p => p.partNo.toUpperCase() === partNo.toUpperCase() || (p.drawingNo && p.drawingNo.toUpperCase() === partNo.toUpperCase()));
+    return findMatchingCostMaster(list, partNo, partName);
   }
 
   public savePartCostMaster(
@@ -793,7 +877,7 @@ class CostSavingService {
         return { success: false, message: 'กรุณาระบุวันที่ซ่อม (Repair Date)' };
       }
 
-      const partMaster = masters.find(m => m.partNo.toUpperCase() === txInput.partNo?.toUpperCase());
+      const partMaster = findMatchingCostMaster(masters, txInput.partNo, txInput.partName);
       const newPurchasePrice = partMaster ? partMaster.newPurchasePrice : 15000;
       const expectedNewToolLife = partMaster ? partMaster.expectedNewToolLife : 15_000_000;
       const actualNewToolLife = partMaster?.actualNewToolLife;
