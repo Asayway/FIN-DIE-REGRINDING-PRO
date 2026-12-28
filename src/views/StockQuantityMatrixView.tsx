@@ -83,10 +83,10 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
   const scrollSections = useMemo<TableSectionTarget[]>(
     () => [
       { id: 'sec1', label: isEn ? '1. Part Info' : '1. ชิ้นส่วน', thRef: sec1Ref },
-      { id: 'sec2', label: isEn ? '2. Repair Status' : '2. สถานะซ่อม (7 ช่อง)', thRef: sec2Ref },
-      { id: 'sec3', label: isEn ? '3. Line Allocation' : '3. สต็อกแยกไลน์', thRef: sec3Ref },
-      { id: 'sec4', label: isEn ? '4. Safety Buffer' : '4. เกณฑ์สำรอง', thRef: sec4Ref },
-      { id: 'sec5', label: isEn ? '5. Remarks' : '5. หมายเหตุ', thRef: sec5Ref }
+      { id: 'sec2', label: isEn ? '2. Status' : '2. สถานะซ่อม', thRef: sec2Ref },
+      { id: 'sec3', label: isEn ? '3. By Line' : '3. แยกไลน์', thRef: sec3Ref },
+      { id: 'sec4', label: isEn ? '4. Safety' : '4. เกณฑ์สำรอง', thRef: sec4Ref },
+      { id: 'sec5', label: isEn ? '5. Notes' : '5. หมายเหตุ', thRef: sec5Ref }
     ],
     [isEn]
   );
@@ -616,12 +616,12 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
               <span className="text-[11px]">🟢</span>
             </div>
             <div className="text-xl sm:text-2xl font-black text-emerald-300 mt-1">
-              {kpis.totalReady.toLocaleString()} <span className="text-xs font-normal text-slate-400">EA</span>
+              {kpis.totalReady.toLocaleString()} <span className="text-xs font-normal text-slate-400">{isEn ? 'EA' : 'ชิ้น'}</span>
             </div>
             <div className="text-[10px] text-slate-400 mt-0.5 truncate">
               {isEn
                 ? `QC ${kpis.totalQcPassed} · Issued ${kpis.totalIssued}`
-                : `QC ผ่าน ${kpis.totalQcPassed} · เบิกแล้ว ${kpis.totalIssued}`}
+                : `ผ่าน QC ${kpis.totalQcPassed} · เบิกแล้ว ${kpis.totalIssued}`}
             </div>
           </button>
 
@@ -634,13 +634,13 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-sky-300 font-bold uppercase tracking-wider">{isEn ? 'READY FOR QC' : 'เจียรเสร็จ / รอ QC'}</span>
+              <span className="text-[11px] text-sky-300 font-bold uppercase tracking-wider">{isEn ? 'READY FOR QC' : 'รอตรวจ QC'}</span>
               <span className="text-[11px]">🔵</span>
             </div>
             <div className="text-xl sm:text-2xl font-black text-sky-200 mt-1">
-              {kpis.totalReadyForQc.toLocaleString()} <span className="text-xs font-normal text-slate-400">EA</span>
+              {kpis.totalReadyForQc.toLocaleString()} <span className="text-xs font-normal text-slate-400">{isEn ? 'EA' : 'ชิ้น'}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? `Awaiting QC (${kpis.partsWithReadyForQc} parts)` : `รอตรวจรับ QC (${kpis.partsWithReadyForQc} พาร์ท)`}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? `Awaiting QC (${kpis.partsWithReadyForQc} parts)` : `รอตรวจรับ (${kpis.partsWithReadyForQc} รายการ)`}</div>
           </button>
 
           {/* Card 3: In-Process Grinding */}
@@ -652,13 +652,13 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-purple-300 font-bold uppercase tracking-wider">{isEn ? 'GRINDING' : 'กำลังเจียรบนเครื่อง'}</span>
+              <span className="text-[11px] text-purple-300 font-bold uppercase tracking-wider">{isEn ? 'GRINDING' : 'กำลังเจียร'}</span>
               <span className="text-[11px]">⚡</span>
             </div>
             <div className="text-xl sm:text-2xl font-black text-purple-200 mt-1">
-              {kpis.totalInProcess.toLocaleString()} <span className="text-xs font-normal text-slate-400">EA</span>
+              {kpis.totalInProcess.toLocaleString()} <span className="text-xs font-normal text-slate-400">{isEn ? 'EA' : 'ชิ้น'}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? `Synced from ${kpis.partsWithInProcess} part(s)` : `ซิงค์จาก ${kpis.partsWithInProcess} รายการในคิว`}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? `Active (${kpis.partsWithInProcess} parts)` : `กำลังดำเนินการ (${kpis.partsWithInProcess} รายการ)`}</div>
           </button>
 
           {/* Card 4: Queued / Awaiting (Urgent + Waiting + Postponed) */}
@@ -672,11 +672,11 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-amber-300 font-bold uppercase tracking-wider">{isEn ? 'QUEUED / AWAITING' : 'รอส่งซ่อม / รอคิว'}</span>
+              <span className="text-[11px] text-amber-300 font-bold uppercase tracking-wider">{isEn ? 'QUEUED' : 'รอส่งซ่อม'}</span>
               <span className="text-[11px]">⏳</span>
             </div>
             <div className="text-xl sm:text-2xl font-black text-amber-200 mt-1">
-              {kpis.totalAwaiting.toLocaleString()} <span className="text-xs font-normal text-slate-400">EA</span>
+              {kpis.totalAwaiting.toLocaleString()} <span className="text-xs font-normal text-slate-400">{isEn ? 'EA' : 'ชิ้น'}</span>
             </div>
             <div className="text-[10px] text-slate-400 mt-0.5 truncate">
               {isEn
@@ -688,13 +688,13 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
           {/* Card 5: Total Circulation Pool */}
           <div className="bg-[#121c2c] border border-cyan-500/40 p-2.5 rounded-sm relative overflow-hidden">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-cyan-300 font-bold uppercase tracking-wider">{isEn ? 'TOTAL POOL' : 'รวมสต็อกหมุนเวียน'}</span>
+              <span className="text-[11px] text-cyan-300 font-bold uppercase tracking-wider">{isEn ? 'TOTAL POOL' : 'รวมหมุนเวียน'}</span>
               <Layers className="w-3.5 h-3.5 text-cyan-400" />
             </div>
             <div className="text-xl sm:text-2xl font-black text-cyan-200 mt-1">
-              {kpis.totalPool.toLocaleString()} <span className="text-xs font-normal text-slate-400">EA</span>
+              {kpis.totalPool.toLocaleString()} <span className="text-xs font-normal text-slate-400">{isEn ? 'EA' : 'ชิ้น'}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? 'Active circulation across queue' : 'ยอดหมุนเวียนรวมทุกสถานะงานซ่อม'}</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">{isEn ? 'Active circulation' : 'ยอดหมุนเวียนรวมทุกสถานะ'}</div>
           </div>
 
           {/* Card 6: Low Buffer & Scrap Alerts */}
@@ -709,15 +709,15 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
           >
             <div className="flex items-center justify-between">
               <span className={`text-[11px] font-bold uppercase tracking-wider ${kpis.lowBufferCount > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
-                {isEn ? 'LOW STOCK / SCRAP' : 'ต่ำกว่าเกณฑ์ / คัดทิ้ง'}
+                {isEn ? 'LOW / SCRAP' : 'ต่ำกว่าเกณฑ์ / คัดทิ้ง'}
               </span>
               <ShieldAlert className={`w-3.5 h-3.5 ${kpis.lowBufferCount > 0 ? 'text-rose-400' : 'text-slate-400'}`} />
             </div>
             <div className={`text-xl sm:text-2xl font-black mt-1 ${kpis.lowBufferCount > 0 ? 'text-rose-300' : 'text-slate-400'}`}>
-              {kpis.lowBufferCount} <span className="text-xs font-normal text-slate-400">{isEn ? 'parts' : 'พาร์ท'}</span>
+              {kpis.lowBufferCount} <span className="text-xs font-normal text-slate-400">{isEn ? 'parts' : 'รายการ'}</span>
             </div>
             <div className="text-[10px] text-slate-400 mt-0.5">
-              {isEn ? `Scrapped in queue: ${kpis.totalScrap} EA` : `คัดทิ้งในคิว ${kpis.totalScrap} EA`}
+              {isEn ? `Scrapped: ${kpis.totalScrap} EA` : `คัดทิ้ง ${kpis.totalScrap} ชิ้น`}
             </div>
           </button>
         </div>
@@ -752,7 +752,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 className="bg-transparent text-[#00FF00] font-mono text-xs font-bold focus:outline-none cursor-pointer w-full"
               >
                 <option value="ALL" className="bg-[#111111] text-white">
-                  {language === 'TH' ? 'ทุกสเตจ (All Stages)' : 'All Stages'}
+                  {isEn ? 'All Stages' : 'ทุกสเตจ'}
                 </option>
                 {stageOptions.map(stage => (
                   <option key={stage} value={stage} className="bg-[#111111] text-white">
@@ -766,10 +766,10 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
               type="button"
               onClick={() => setIsStageManagerOpen(true)}
               className="px-2.5 py-1.5 bg-[#1a1a1a] hover:bg-[#252525] text-[#00FF00] border border-[#475569] text-xs font-bold rounded flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap"
-              title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการ Stage'}
+              title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการสเตจ'}
             >
               <Sliders className="w-3.5 h-3.5 text-[#00FF00]" />
-              <span>⚙️ {language === 'TH' ? 'จัดกลุ่ม Stage' : 'Group Stages'}</span>
+              <span>{isEn ? 'Group Stages' : 'จัดกลุ่มสเตจ'}</span>
             </button>
 
             {/* Quick Status Filters Synced Across All Canonical Queue Statuses */}
@@ -807,7 +807,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>🚨</span>
-                <span>{isEn ? `Urgent #1 (${kpis.totalEmergency} EA)` : `งานด่วน #1 (${kpis.totalEmergency} EA)`}</span>
+                <span>{isEn ? `Urgent #1 (${kpis.totalEmergency} EA)` : `ด่วน #1 (${kpis.totalEmergency})`}</span>
               </button>
               <button
                 type="button"
@@ -819,7 +819,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>⚡</span>
-                <span>{isEn ? `Grinding (${kpis.totalInProcess} EA)` : `กำลังเจียร (${kpis.totalInProcess} EA)`}</span>
+                <span>{isEn ? `Grinding (${kpis.totalInProcess} EA)` : `กำลังเจียร (${kpis.totalInProcess})`}</span>
               </button>
               <button
                 type="button"
@@ -831,7 +831,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>⏳</span>
-                <span>{isEn ? `Waiting (${kpis.totalWaiting} EA)` : `รอคิวเจียร (${kpis.totalWaiting} EA)`}</span>
+                <span>{isEn ? `Waiting (${kpis.totalWaiting} EA)` : `รอคิว (${kpis.totalWaiting})`}</span>
               </button>
               <button
                 type="button"
@@ -843,7 +843,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>🟡</span>
-                <span>{isEn ? `Postponed (${kpis.totalPostponed} EA)` : `งานเลื่อน (${kpis.totalPostponed} EA)`}</span>
+                <span>{isEn ? `Postponed (${kpis.totalPostponed} EA)` : `เลื่อน (${kpis.totalPostponed})`}</span>
               </button>
               <button
                 type="button"
@@ -855,7 +855,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>🔵</span>
-                <span>{isEn ? `Ready QC (${kpis.totalReadyForQc} EA)` : `รอตรวจ QC (${kpis.totalReadyForQc} EA)`}</span>
+                <span>{isEn ? `Ready QC (${kpis.totalReadyForQc} EA)` : `รอตรวจ QC (${kpis.totalReadyForQc})`}</span>
               </button>
               <button
                 type="button"
@@ -867,7 +867,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>🟢</span>
-                <span>{isEn ? `Ready (${kpis.totalReady} EA)` : `พร้อมเบิก (${kpis.totalReady} EA)`}</span>
+                <span>{isEn ? `Ready (${kpis.totalReady} EA)` : `พร้อมเบิก (${kpis.totalReady})`}</span>
               </button>
               <button
                 type="button"
@@ -879,7 +879,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>📦</span>
-                <span>{isEn ? `Issued (${kpis.totalIssued} EA)` : `เบิกใช้แล้ว (${kpis.totalIssued} EA)`}</span>
+                <span>{isEn ? `Issued (${kpis.totalIssued} EA)` : `เบิกใช้แล้ว (${kpis.totalIssued})`}</span>
               </button>
               <button
                 type="button"
@@ -891,7 +891,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 }`}
               >
                 <span>❌</span>
-                <span>{isEn ? `Scrapped (${kpis.totalScrap} EA)` : `คัดทิ้ง (${kpis.totalScrap} EA)`}</span>
+                <span>{isEn ? `Scrapped (${kpis.totalScrap} EA)` : `คัดทิ้ง (${kpis.totalScrap})`}</span>
               </button>
             </div>
 
@@ -902,7 +902,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={isEn ? 'Search Part Name or Stage...' : 'ค้นหาชื่อชิ้นส่วน หรือ Stage...'}
+                placeholder={isEn ? 'Search part or stage...' : 'ค้นหาชื่อชิ้นส่วน หรือสเตจ...'}
                 className="w-full pl-8 pr-7 py-1 bg-[#1a1a1a] border border-[#475569] text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#00FF00]"
               />
               {searchTerm && (
@@ -972,7 +972,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                   className="px-3.5 py-1.5 bg-[#1a1a1a] hover:bg-[#262626] text-[#00FF00] border border-[#00FF00] font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตัวเลขในตาราง (Edit Cells)'}</span>
+                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตาราง'}</span>
                 </button>
               </>
             )}
@@ -990,16 +990,16 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
             <Layers className="w-4 h-4 text-[#00FF00]" />
             <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
               {isEn
-                ? `REPAIR SPARE STOCK MATRIX (${filteredRows.length} / ${repairStockRows.length} items)`
-                : `STOCK PART REPAIR MATRIX (${filteredRows.length} / ${repairStockRows.length} รายการ)`}
+                ? `REPAIR STOCK MATRIX (${filteredRows.length} / ${repairStockRows.length} items)`
+                : `ตารางสต็อกอะไหล่งานซ่อม (${filteredRows.length} / ${repairStockRows.length} รายการ)`}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
-            <span>🟢 {isEn ? 'QC Passed (Ready)' : 'พร้อมเบิก (QC ผ่าน)'}</span>
-            <span>🔵 {isEn ? 'Ready for QC' : 'รอตรวจ QC'}</span>
+            <span>🟢 {isEn ? 'Ready' : 'พร้อมเบิก'}</span>
+            <span>🔵 {isEn ? 'Ready QC' : 'รอตรวจ QC'}</span>
             <span>⚡ {isEn ? 'Grinding' : 'กำลังเจียร'}</span>
-            <span>⏳ {isEn ? 'Urgent / Waiting / Postponed' : 'งานด่วน / รอคิว / เลื่อน'}</span>
-            <span>❌ {isEn ? 'Scrapped' : 'คัดทิ้ง'}</span>
+            <span>⏳ {isEn ? 'Queued' : 'ด่วน / รอคิว / เลื่อน'}</span>
+            <span>❌ {isEn ? 'Scrap' : 'คัดทิ้ง'}</span>
           </div>
         </div>
 
@@ -1031,35 +1031,35 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                   colSpan={4} 
                   className="sticky top-0 z-20 bg-[#283244] text-white font-black py-1.5 px-2 border-b border-r border-[#475569] text-left uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  1. PART IDENTIFICATION & SPEC
+                  {isEn ? '1. PART INFO' : '1. ข้อมูลชิ้นส่วน'}
                 </th>
                 <th 
                   ref={sec2Ref}
                   colSpan={7} 
                   className="sticky top-0 z-20 bg-[#1e2a38] text-cyan-300 font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  {isEn ? '2. REPAIRED PART STATUS (ALL QUEUE STATES & ISSUED)' : '2. REPAIRED PART STATUS (สต็อกงานซ่อมซิงค์ครบทุกสถานะคิว & เบิกใช้)'}
+                  {isEn ? '2. REPAIR STATUS' : '2. สถานะงานซ่อม'}
                 </th>
                 <th 
                   ref={sec3Ref}
                   colSpan={7} 
                   className="sticky top-0 z-20 bg-[#1e3428] text-[#00FF7F] font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  3. READY STOCK BY LINE ALLOCATION (EA)
+                  {isEn ? '3. READY BY LINE (EA)' : '3. พร้อมเบิกแยกไลน์ (ชิ้น)'}
                 </th>
                 <th 
                   ref={sec4Ref}
                   colSpan={2} 
                   className="sticky top-0 z-20 bg-[#352a1e] text-amber-300 font-black py-1.5 px-2 border-b border-r border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  4. SAFETY BUFFER & STATUS
+                  {isEn ? '4. SAFETY & STATUS' : '4. เกณฑ์สำรองและสถานะ'}
                 </th>
                 <th 
                   ref={sec5Ref}
                   colSpan={2} 
                   className="sticky top-0 z-20 bg-[#283244] text-[#FFCC00] font-black py-1.5 px-2 border-b border-[#475569] text-center uppercase tracking-wider text-[11px] shadow-xs min-w-[170px]"
                 >
-                  5. REMARKS & ACTIONS
+                  {isEn ? '5. NOTES & ACTIONS' : '5. หมายเหตุและจัดการ'}
                 </th>
               </tr>
 
@@ -1067,65 +1067,64 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
               <tr className="text-white font-bold text-[10px] select-none">
                 {/* Col 1: No */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 w-8 text-center border-b border-r border-[#475569] bg-[#334155]">
-                  No
+                  {isEn ? 'No.' : 'ลำดับ'}
                 </th>
 
                 {/* Col 2: Stage */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 min-w-[130px] w-36 text-center border-b border-r border-[#475569] bg-[#334155]">
-                  Stage
+                  {isEn ? 'Stage' : 'สเตจ'}
                 </th>
 
                 {/* Col 3: Photo / Spec */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 w-16 text-center border-b border-r border-[#475569] bg-[#334155]">
-                  <div>{isEn ? 'Photo' : 'รูปชิ้นงาน'}</div>
-                  <div className="text-[8px] text-slate-300 font-normal">Photo/Spec</div>
+                  {isEn ? 'Photo' : 'รูปภาพ'}
                 </th>
 
                 {/* Col 4: Part Name & DWG No. */}
                 <th className="sticky top-[27px] z-20 py-1 px-2 min-w-[160px] text-left border-b border-r border-[#475569] bg-[#334155]">
-                  Part Name & DWG No.
+                  {isEn ? 'Part Name & DWG' : 'ชื่อชิ้นส่วน / เลขแบบ'}
                 </th>
 
                 {/* Col 5: Ready EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#143224] text-emerald-300 min-w-[115px]">
                   <div className="font-black text-[11px]">{isEn ? 'Ready' : 'พร้อมเบิก'}</div>
-                  <div className="text-[8px] text-emerald-200 font-normal">QC Passed - Issued</div>
+                  <div className="text-[8px] text-emerald-200 font-normal">{isEn ? 'QC Pass − Issued' : 'ผ่าน QC ลบเบิก'}</div>
                 </th>
 
                 {/* Col 6: Issued to Production EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#2e1e12] text-orange-300 min-w-[100px]">
                   <div className="font-black text-[11px]">{isEn ? 'Issued' : 'เบิกใช้แล้ว'}</div>
-                  <div className="text-[8px] text-orange-200 font-normal">Dispatched / Edit</div>
+                  <div className="text-[8px] text-orange-200 font-normal">{isEn ? 'Dispatched' : 'จ่ายออก / แก้ไข'}</div>
                 </th>
 
                 {/* Col 6: Ready for QC EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#122a40] text-sky-300 min-w-[85px]">
                   <div className="font-black text-[11px]">{isEn ? 'Ready QC' : 'รอตรวจ QC'}</div>
-                  <div className="text-[8px] text-sky-200 font-normal">Awaiting QC</div>
+                  <div className="text-[8px] text-sky-200 font-normal">{isEn ? 'Awaiting QC' : 'เจียรเสร็จ'}</div>
                 </th>
 
                 {/* Col 7: In-Process EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#2a1a38] text-purple-300 min-w-[90px]">
                   <div className="font-black text-[11px]">{isEn ? 'Grinding' : 'กำลังเจียร'}</div>
-                  <div className="text-[8px] text-purple-200 font-normal">In-Process</div>
+                  <div className="text-[8px] text-purple-200 font-normal">{isEn ? 'In-Process' : 'บนเครื่อง'}</div>
                 </th>
 
                 {/* Col 8: Awaiting / Urgent / Postponed EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#382a14] text-amber-300 min-w-[105px]">
-                  <div className="font-black text-[11px]">{isEn ? 'Queued' : 'รอส่งซ่อม/คิว'}</div>
-                  <div className="text-[8px] text-amber-200 font-normal">Urg/Wait/Post</div>
+                  <div className="font-black text-[11px]">{isEn ? 'Queued' : 'รอส่งซ่อม'}</div>
+                  <div className="text-[8px] text-amber-200 font-normal">{isEn ? 'Urg / Wait / Post' : 'ด่วน / รอ / เลื่อน'}</div>
                 </th>
 
                 {/* Col 9: Scrapped EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#361722] text-rose-300 min-w-[75px]">
                   <div className="font-black text-[11px]">{isEn ? 'Scrap' : 'คัดทิ้ง'}</div>
-                  <div className="text-[8px] text-rose-200 font-normal">Scrapped</div>
+                  <div className="text-[8px] text-rose-200 font-normal">{isEn ? 'Scrapped' : 'ปลดระวาง'}</div>
                 </th>
 
                 {/* Col 10: Total Circulation EA */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#1e2a3a] text-cyan-300 min-w-[85px]">
-                  <div className="font-black text-[11px]">{isEn ? 'Total Pool' : 'รวมหมุนเวียน'}</div>
-                  <div className="text-[8px] text-cyan-200 font-normal">Total Pool</div>
+                  <div className="font-black text-[11px]">{isEn ? 'Total Pool' : 'รวมทั้งหมด'}</div>
+                  <div className="text-[8px] text-cyan-200 font-normal">{isEn ? 'Circulation' : 'หมุนเวียน'}</div>
                 </th>
 
                 {/* Cols 9 - 15: Ready per line E1 - E5 */}
@@ -1138,24 +1137,22 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
 
                 {/* Col 16: Safety Stock Target */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#3a2d1e] text-amber-300 min-w-[85px]">
-                  <div>{isEn ? 'Safety Min' : 'เกณฑ์สำรอง'}</div>
-                  <div className="text-[8px] text-slate-300 font-normal">Safety Target</div>
+                  {isEn ? 'Safety Min' : 'เกณฑ์สำรอง'}
                 </th>
 
                 {/* Col 17: Status */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#475569] bg-[#3a2d1e] text-amber-300 min-w-[110px]">
-                  <div>{isEn ? 'Status' : 'สถานะความพร้อม'}</div>
-                  <div className="text-[8px] text-slate-300 font-normal">Buffer Status</div>
+                  {isEn ? 'Status' : 'สถานะ'}
                 </th>
 
                 {/* Col 18: Notes */}
                 <th className="sticky top-[27px] z-20 py-1 px-2 text-left border-b border-r border-[#475569] bg-[#334155] min-w-[140px]">
-                  {isEn ? 'Repair Notes' : 'หมายเหตุงานซ่อม'}
+                  {isEn ? 'Notes' : 'หมายเหตุ'}
                 </th>
 
                 {/* Col 19: Actions */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 text-center border-b border-[#475569] bg-[#334155] min-w-[80px]">
-                  Actions
+                  {isEn ? 'Actions' : 'จัดการ'}
                 </th>
               </tr>
             </thead>
@@ -1563,7 +1560,7 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                           />
                         ) : (
                           <span className="text-amber-300 font-mono text-xs font-bold">
-                            {row.safetyStockTarget} EA
+                            {row.safetyStockTarget} {isEn ? 'EA' : 'ชิ้น'}
                           </span>
                         )}
                       </td>
@@ -1572,15 +1569,15 @@ export const StockQuantityMatrixView: React.FC<StockQuantityMatrixViewProps> = (
                       <td className="py-1 px-1.5 text-center border-r border-[#242f44]">
                         {row.isCriticalEmpty ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-700 animate-pulse whitespace-nowrap">
-                            {isEn ? '🔴 Out of Ready Stock' : '🔴 หมดสต็อกพร้อมเบิก'}
+                            {isEn ? '🔴 Out of Stock' : '🔴 หมดสต็อก'}
                           </span>
                         ) : row.isBelowSafety ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-700 whitespace-nowrap">
-                            {isEn ? '🟡 Below Safety Stock' : '🟡 ต่ำกว่าเกณฑ์สำรอง'}
+                            {isEn ? '🟡 Low Stock' : '🟡 ต่ำกว่าเกณฑ์'}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-700 whitespace-nowrap">
-                            {isEn ? '🟢 Normal Ready' : '🟢 พร้อมเบิกปกติ'}
+                            {isEn ? '🟢 Normal' : '🟢 ปกติ'}
                           </span>
                         )}
                       </td>

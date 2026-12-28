@@ -175,7 +175,35 @@ export class LocalJsonDb {
     const base = path.basename(targetPath);
     const tmpPath = resolveConfinedPath(dir, `.${base}.tmp.${process.pid}.${Date.now()}`);
     fs.writeFileSync(tmpPath, content, 'utf8');
-    fs.renameSync(tmpPath, targetPath);
+
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        fs.renameSync(tmpPath, targetPath);
+        return;
+      } catch (err: any) {
+        const code = err?.code;
+        const isTransientWindowsLock = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (isTransientWindowsLock && attempt < maxAttempts) {
+          // Brief pause so Windows Defender / indexer can release handle
+          try {
+            const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+            Atomics.wait(waitBuf, 0, 0, 40 * attempt);
+          } catch {
+            // Fallback busy-wait if SharedArrayBuffer is unavailable
+            const until = Date.now() + 40 * attempt;
+            while (Date.now() < until) { /* wait */ }
+          }
+          continue;
+        }
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        throw err;
+      }
+    }
   }
 
   private pruneOldBackupsSync(): void {

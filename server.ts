@@ -3,7 +3,6 @@ import express from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { LocalJsonDb } from './server/localJsonDb';
 import { isSharedDbKey } from './src/shared/storageKeys';
 
@@ -319,7 +318,9 @@ async function startServer() {
   });
 
   // Vite development middleware or static production serving
-  if (process.env.NODE_ENV !== 'production') {
+  const isProduction = process.env.NODE_ENV === 'production' || isBundledDist;
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -354,7 +355,7 @@ async function startServer() {
     const lanIps = getLanIpv4Addresses();
     console.log('================================================================');
     console.log(`[Fin Die Regrind Pro] Central Server running!`);
-    console.log(`  Mode      : ${process.env.NODE_ENV === 'production' ? 'production' : 'development'}`);
+    console.log(`  Mode      : ${isProduction ? 'production' : 'development'}`);
     console.log(`  Local URL : http://localhost:${PORT}`);
     if (lanIps.length > 0) {
       for (const ip of lanIps) {

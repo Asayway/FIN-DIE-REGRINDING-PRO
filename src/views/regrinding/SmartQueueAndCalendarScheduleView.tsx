@@ -628,7 +628,7 @@ export const SmartQueueAndCalendarScheduleView: React.FC<SmartQueueAndCalendarSc
         <div className="bg-[#0c1018]/90 border border-purple-500/40 rounded-xl p-2 flex items-center justify-between">
           <div>
             <span className="text-purple-300 block font-sans text-[10px]">
-              {isEn ? 'Active Grinding (In-Process)' : 'งานกำลังเจียร (In-Process)'}
+              {isEn ? 'Grinding' : 'กำลังเจียร'}
             </span>
             <strong className="text-base text-purple-300 font-black">
               {statusCounts.inProcess} {isEn ? 'Jobs' : 'งาน'}
@@ -974,7 +974,7 @@ export const SmartQueueAndCalendarScheduleView: React.FC<SmartQueueAndCalendarSc
                                     : ticket.status === 'CANCELLED' || ticket.status === 'SCRAP'
                                     ? '❌ Scrapped'
                                     : ticket.status === 'IN_PROCESS'
-                                    ? '⚡ Grinding (In-Process)'
+                                    ? '⚡ Grinding'
                                     : ticket.status === 'PAUSED'
                                     ? '⏸️ Paused'
                                     : '⏳ Waiting')
@@ -987,7 +987,7 @@ export const SmartQueueAndCalendarScheduleView: React.FC<SmartQueueAndCalendarSc
                                     : ticket.status === 'CANCELLED' || ticket.status === 'SCRAP'
                                     ? '❌ ยกเลิก/คัดทิ้ง'
                                     : ticket.status === 'IN_PROCESS'
-                                    ? '⚡ กำลังเจียร (In-Process)'
+                                    ? '⚡ กำลังเจียร'
                                     : ticket.status === 'PAUSED'
                                     ? '⏸️ พักชั่วคราว'
                                     : '⏳ รอคิวเจียร')}
@@ -1191,13 +1191,13 @@ export const SmartQueueAndCalendarScheduleView: React.FC<SmartQueueAndCalendarSc
               <span>🚨</span> <span>{isEn ? 'Urgent #1' : 'งานด่วน #1'}</span>
             </span>
             <span className="px-2 py-0.5 rounded bg-purple-600 text-white font-black flex items-center gap-1 shadow-[0_0_12px_rgba(168,85,247,0.4)] border border-purple-400 animate-pulse whitespace-nowrap">
-              <span>⚡</span> <span>{isEn ? 'Grinding (In-Process)' : 'กำลังเจียร (In-Process)'}</span>
+              <span>⚡</span> <span>{isEn ? 'Grinding' : 'กำลังเจียร'}</span>
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold flex items-center gap-1 whitespace-nowrap">
               <span>⏳</span> <span>{isEn ? 'Waiting' : 'รอคิวเจียร'}</span>
             </span>
             <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-black flex items-center gap-1 shadow-sm whitespace-nowrap">
-              <span>🟡</span> <span>{isEn ? 'Postponed' : 'งานเลื่อน (Postponed)'}</span>
+              <span>🟡</span> <span>{isEn ? 'Postponed' : 'งานเลื่อน'}</span>
             </span>
             <span className="px-2 py-0.5 rounded bg-sky-500 text-white font-black flex items-center gap-1 shadow-sm whitespace-nowrap">
               <span>🔵</span> <span>{isEn ? 'Ready for QC' : 'งานเจียรเสร็จแล้ว (รอตรวจ QC)'}</span>

@@ -1862,7 +1862,7 @@ export const PartMasterView: React.FC = () => {
                   className="bg-transparent text-[#00FF00] font-mono text-xs font-bold focus:outline-none cursor-pointer w-full"
                 >
                   <option value="ALL" className="bg-[#111111] text-white">
-                    {isEn ? 'All Stages' : 'ทุกสเตจ (All Stages)'}
+                    {isEn ? 'All Stages' : 'ทุกสเตจ'}
                   </option>
                   {allStages.map(stage => (
                     <option key={stage} value={stage} className="bg-[#111111] text-white">
@@ -1876,10 +1876,10 @@ export const PartMasterView: React.FC = () => {
                 type="button"
                 onClick={() => setIsStageManagerOpen(true)}
                 className="px-2.5 py-1.5 bg-[#1a1a1a] hover:bg-[#252525] text-[#00FF00] border border-[#666666] text-xs font-bold rounded flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap shrink-0"
-                title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการ Stage'}
+                title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการสเตจ'}
               >
                 <Sliders className="w-3.5 h-3.5 text-[#00FF00]" />
-                <span>{isEn ? 'Group Stages' : '⚙️ จัดกลุ่ม Stage'}</span>
+                <span>{isEn ? 'Group Stages' : 'จัดกลุ่มสเตจ'}</span>
               </button>
             </div>
 
@@ -1888,7 +1888,7 @@ export const PartMasterView: React.FC = () => {
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder={isEn ? 'Search part name, code, or stage...' : 'ค้นหาชื่อพาร์ท หรือสเตจ...'}
+                placeholder={isEn ? 'Search part, code, stage...' : 'ค้นหาชื่อชิ้นส่วน, รหัส, สเตจ...'}
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full bg-[#1a1a1a] border border-[#666666] pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-slate-500 font-mono focus:outline-none focus:border-[#00FF00]"
@@ -1906,14 +1906,14 @@ export const PartMasterView: React.FC = () => {
             {/* Additional Line Filter */}
             <div className="flex items-center gap-1.5 bg-[#1a1a1a] border border-[#666666] px-2.5 py-1 text-xs">
               <Factory className="w-3.5 h-3.5 text-[#FFCC00]" />
-              <span className="font-mono text-[11px] text-slate-300">Installed Line:</span>
+              <span className="font-mono text-[11px] text-slate-300">{isEn ? 'Line:' : 'ไลน์:'}</span>
               <select
                 value={selectedLineFilter}
                 onChange={e => setSelectedLineFilter(e.target.value)}
                 className="bg-transparent text-[#FFCC00] font-mono text-xs font-bold focus:outline-none cursor-pointer"
               >
                 <option value="ALL" className="bg-[#111111] text-white">
-                  {isEn ? 'All 7 Lines (E1–E5)' : 'ทุกไลน์ (All 7 Lines)'}
+                  {isEn ? 'All Lines (E1–E5)' : 'ทุกไลน์ (E1–E5)'}
                 </option>
                 <option value="E1" className="bg-[#111111] text-white">Line E1 (Ø7 Slit)</option>
                 <option value="E2" className="bg-[#111111] text-white">Line E2 (Ø5 Slit)</option>
@@ -1931,10 +1931,10 @@ export const PartMasterView: React.FC = () => {
               title={
                 isEn
                   ? 'Exchange Rate used for automatic THB ↔ USD conversion on edited or new entries'
-                  : 'อัตราแลกเปลี่ยนสำหรับแปลงค่าเงิน THB ↔ USD อัตโนมัติ (มีผลกับการแก้ไขหรือเพิ่มรายการใหม่)'
+                  : 'อัตราแลกเปลี่ยนสำหรับแปลงค่าเงิน THB ↔ USD อัตโนมัติ'
               }
             >
-              <span className="text-slate-300 text-[11px]">Exchange Rate: 1 USD =</span>
+              <span className="text-slate-300 text-[11px]">{isEn ? 'Rate: 1 USD =' : 'อัตราแลกเปลี่ยน: 1 USD ='}</span>
               <input
                 type="number"
                 min="0.01"
@@ -1946,12 +1946,12 @@ export const PartMasterView: React.FC = () => {
                 aria-label={isEn ? 'USD to THB Exchange Rate' : 'อัตราแลกเปลี่ยน USD เป็น THB'}
                 className="w-16 bg-[#111111] border border-[#666666] focus:border-cyan-400 px-1.5 py-0.5 text-center text-cyan-300 font-bold tabular-nums focus:outline-none"
               />
-              <span className="text-slate-400 text-[11px]">THB</span>
+              <span className="text-slate-400 text-[11px]">{isEn ? 'THB' : 'บาท'}</span>
             </div>
 
             {/* Collapsible Group Quick Toggles */}
             <div className="flex flex-wrap items-center gap-1 bg-[#151a23] border border-[#444] px-2 py-1 text-[11px] font-mono">
-              <span className="text-slate-400 mr-1 whitespace-nowrap">{isEn ? 'Columns:' : 'พับ/ขยายกลุ่ม:'}</span>
+              <span className="text-slate-400 mr-1 whitespace-nowrap">{isEn ? 'Groups:' : 'พับ/ขยาย:'}</span>
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse('shotCycle')}
@@ -1960,10 +1960,10 @@ export const PartMasterView: React.FC = () => {
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
-                title={isEn ? 'Toggle Shot Usage Cycle columns' : 'คลิกพับ/ขยายกลุ่ม Shot Cycle'}
+                title={isEn ? 'Toggle Shot Cycle columns' : 'พับ/ขยายกลุ่มรอบช็อต'}
               >
                 {collapsedGroups.shotCycle ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                <span>2. Shot</span>
+                <span>{isEn ? '2. Shot' : '2. รอบช็อต'}</span>
               </button>
               <button
                 type="button"
@@ -1973,10 +1973,10 @@ export const PartMasterView: React.FC = () => {
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
-                title={isEn ? 'Toggle Re-Grinding Matrix columns' : 'คลิกพับ/ขยายกลุ่ม Re-Grinding Matrix'}
+                title={isEn ? 'Toggle Regrind columns' : 'พับ/ขยายกลุ่มสเปคเจียร'}
               >
                 {collapsedGroups.regrindMatrix ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                <span>3. Regrind</span>
+                <span>{isEn ? '3. Regrind' : '3. สเปคเจียร'}</span>
               </button>
               <button
                 type="button"
@@ -1986,10 +1986,10 @@ export const PartMasterView: React.FC = () => {
                     ? 'bg-amber-950 text-amber-300 border-amber-600 font-bold'
                     : 'bg-[#222734] text-slate-300 border-slate-600 hover:text-white'
                 }`}
-                title={isEn ? 'Toggle Pricing & Supplier columns' : 'คลิกพับ/ขยายกลุ่ม Pricing & Supplier'}
+                title={isEn ? 'Toggle Pricing columns' : 'พับ/ขยายกลุ่มราคา'}
               >
                 {collapsedGroups.pricing ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                <span>4. Pricing</span>
+                <span>{isEn ? '4. Pricing' : '4. ราคา'}</span>
               </button>
               {isAnyGroupCollapsed && (
                 <button
@@ -2033,7 +2033,7 @@ export const PartMasterView: React.FC = () => {
               }`}
             >
               <Plus className="w-4 h-4" />
-              <span>{isEn ? 'Add Part Master' : '+ เพิ่มรายการใหม่ (Add Part Master)'}</span>
+              <span>{isEn ? 'Add Part' : 'เพิ่มชิ้นส่วน'}</span>
             </button>
 
             {isEditing ? (
@@ -2085,7 +2085,7 @@ export const PartMasterView: React.FC = () => {
                   className="px-3.5 py-1.5 bg-[#1a1a1a] hover:bg-[#262626] text-[#00FF00] border border-[#00FF00] font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตัวเลขในตาราง (Edit Cells)'}</span>
+                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตาราง'}</span>
                 </button>
               </>
             )}
@@ -2102,16 +2102,16 @@ export const PartMasterView: React.FC = () => {
             <Layers className="w-4 h-4 text-[#00FF00]" />
             <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
               {isEn
-                ? `PARTS MASTER DATA DICTIONARY (${filteredItems.length} / ${unifiedItems.length} parts)`
-                : `PARTS MASTER DATA DICTIONARY (${filteredItems.length} / ${unifiedItems.length} รายการ)`}
+                ? `PART MASTER (${filteredItems.length} / ${unifiedItems.length} parts)`
+                : `ฐานข้อมูลชิ้นส่วน (${filteredItems.length} / ${unifiedItems.length} รายการ)`}
             </span>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-[#00FF00]"></span>
-              <span>{isEn ? 'Locked Sticky Header' : 'หัวตารางล็อกคงที่ (Locked Sticky Header)'}</span>
+              <span>{isEn ? 'Locked Header' : 'ล็อกหัวตาราง'}</span>
             </span>
-            <span>{isEn ? '• Click part name for Grind Ladder' : '• คลิกแถวเพื่อดูรายละเอียด'}</span>
+            <span>{isEn ? '• Click part name for Grind Ladder' : '• คลิกชื่อชิ้นส่วนเพื่อดูแผนเจียร'}</span>
           </div>
         </div>
 
@@ -2133,7 +2133,7 @@ export const PartMasterView: React.FC = () => {
                   colSpan={5} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-r border-[#666666] text-white font-bold text-left bg-[#444455] shadow-xs"
                 >
-                  1. PART IDENTIFICATION & SPEC
+                  {isEn ? '1. PART INFO & SPEC' : '1. ข้อมูลชิ้นส่วนและสเปค'}
                 </th>
                 <th 
                   colSpan={collapsedGroups.shotCycle ? 1 : 7} 
@@ -2142,14 +2142,14 @@ export const PartMasterView: React.FC = () => {
                   <div className="flex items-center justify-center gap-1.5">
                     <span className="truncate">
                       {collapsedGroups.shotCycle
-                        ? '2. SHOT'
-                        : '2. STANDARDIZATION OF SHOT USAGE CYCLE (MILLION SHOTS)'}
+                        ? isEn ? '2. SHOT' : '2. รอบช็อต'
+                        : isEn ? '2. SHOT CYCLE (MILLION SHOTS)' : '2. รอบการใช้งาน (ล้านช็อต)'}
                     </span>
                     <button
                       type="button"
                       onClick={() => toggleGroupCollapse('shotCycle')}
                       className="px-1.5 py-0.5 rounded bg-[#242834] hover:bg-[#323848] border border-[#666666] text-[10px] text-slate-200 cursor-pointer shrink-0 inline-flex items-center gap-0.5"
-                      title={collapsedGroups.shotCycle ? (isEn ? 'Expand Shot columns' : 'ขยายคอลัมน์ Shot') : (isEn ? 'Collapse Shot columns' : 'พับคอลัมน์ Shot')}
+                      title={collapsedGroups.shotCycle ? (isEn ? 'Expand Shot columns' : 'ขยายคอลัมน์รอบช็อต') : (isEn ? 'Collapse Shot columns' : 'พับคอลัมน์รอบช็อต')}
                     >
                       {collapsedGroups.shotCycle ? <ChevronRight className="w-3 h-3 text-amber-300" /> : <ChevronDown className="w-3 h-3 text-[#00FF00]" />}
                     </button>
@@ -2162,14 +2162,14 @@ export const PartMasterView: React.FC = () => {
                   <div className="flex items-center justify-center gap-1.5">
                     <span className="truncate">
                       {collapsedGroups.regrindMatrix
-                        ? '3. REGRIND'
-                        : '3. STANDARD RE-GRINDING MATRIX (SPEC & AUTO-CALCULATED)'}
+                        ? isEn ? '3. REGRIND' : '3. สเปคเจียร'
+                        : isEn ? '3. REGRIND STANDARDS' : '3. มาตรฐานการเจียรซ่อม'}
                     </span>
                     <button
                       type="button"
                       onClick={() => toggleGroupCollapse('regrindMatrix')}
                       className="px-1.5 py-0.5 rounded bg-[#242834] hover:bg-[#323848] border border-[#666666] text-[10px] text-slate-200 cursor-pointer shrink-0 inline-flex items-center gap-0.5"
-                      title={collapsedGroups.regrindMatrix ? (isEn ? 'Expand Regrind columns' : 'ขยายคอลัมน์ Regrind') : (isEn ? 'Collapse Regrind columns' : 'พับคอลัมน์ Regrind')}
+                      title={collapsedGroups.regrindMatrix ? (isEn ? 'Expand Regrind columns' : 'ขยายคอลัมน์สเปคเจียร') : (isEn ? 'Collapse Regrind columns' : 'พับคอลัมน์สเปคเจียร')}
                     >
                       {collapsedGroups.regrindMatrix ? <ChevronRight className="w-3 h-3 text-amber-300" /> : <ChevronDown className="w-3 h-3 text-purple-300" />}
                     </button>
@@ -2182,10 +2182,10 @@ export const PartMasterView: React.FC = () => {
                   <div className="flex items-center justify-center gap-1.5">
                     <span className="truncate">
                       {collapsedGroups.pricing ? (
-                        '4. PRICE'
+                        isEn ? '4. PRICE' : '4. ราคา'
                       ) : (
                         <>
-                          4. PRICING & SUPPLIER <span className="text-slate-300 font-normal ml-1 tabular-nums">(1 USD = ฿{exchangeRate.toFixed(2)})</span>
+                          {isEn ? '4. PRICING & SUPPLIER' : '4. ราคาและผู้จำหน่าย'} <span className="text-slate-300 font-normal ml-1 tabular-nums">(1 USD = ฿{exchangeRate.toFixed(2)})</span>
                         </>
                       )}
                     </span>
@@ -2203,25 +2203,28 @@ export const PartMasterView: React.FC = () => {
                   colSpan={1} 
                   className="sticky top-0 z-20 py-1.5 px-2 border-b border-[#666666] text-[#FFCC00] font-bold text-center bg-[#3a3a4a] shadow-xs w-20"
                 >
-                  5. ACTIONS
+                  {isEn ? '5. ACTIONS' : '5. จัดการ'}
                 </th>
               </tr>
 
               {/* Header Tier 2 (Sticky Top 28px) */}
               <tr className="text-white text-[10px] tracking-wider select-none font-bold">
                 {/* 1. Identification */}
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center w-8 border-b border-r border-[#666666] bg-[#555566]">No</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 border-b border-r border-[#666666] bg-[#555566] min-w-[145px] w-36">Stage</th>
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#4a4a5a] min-w-[85px] w-24">
-                  <div className="font-bold text-white text-[11px]">{isEn ? 'Part Photo' : 'รูปชิ้นงาน'}</div>
-                  <div className="text-[9px] text-slate-300 font-normal">Photo / Spec</div>
+                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center w-8 border-b border-r border-[#666666] bg-[#555566]">
+                  {isEn ? 'No.' : 'ลำดับ'}
                 </th>
-                <th className="sticky top-[27px] z-20 py-1 px-1.5 border-b border-r border-[#666666] bg-[#555566] min-w-[150px]">Part Name & Drawing No.</th>
+                <th className="sticky top-[27px] z-20 py-1 px-1.5 border-b border-r border-[#666666] bg-[#555566] min-w-[145px] w-36">
+                  {isEn ? 'Stage' : 'สเตจ'}
+                </th>
+                <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#4a4a5a] min-w-[85px] w-24">
+                  <div className="font-bold text-white text-[11px]">{isEn ? 'Photo' : 'รูปภาพ'}</div>
+                </th>
+                <th className="sticky top-[27px] z-20 py-1 px-1.5 border-b border-r border-[#666666] bg-[#555566] min-w-[150px]">
+                  {isEn ? 'Part Name & DWG' : 'ชื่อชิ้นส่วน / เลขแบบ'}
+                </th>
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center border-b border-r border-[#666666] bg-[#4a4a5a] min-w-[125px]">
-                  <div className="font-bold text-cyan-300 text-[11px]">Installed Lines</div>
-                  <div className="text-[9px] text-slate-300 font-normal">
-                    {isEn ? 'Active Lines (E1–E5)' : 'ไลน์ที่ติดตั้ง (E1-E5)'}
-                  </div>
+                  <div className="font-bold text-cyan-300 text-[11px]">{isEn ? 'Lines' : 'ไลน์ที่ติดตั้ง'}</div>
+                  <div className="text-[9px] text-slate-300 font-normal">E1–E5</div>
                 </th>
 
                 {/* 2. Shot Usage Standards */}
@@ -2232,7 +2235,7 @@ export const PartMasterView: React.FC = () => {
                       onClick={() => toggleGroupCollapse('shotCycle')}
                       className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
                     >
-                      + 7 Cols
+                      {isEn ? '+ 7 Cols' : '+ 7 ช่อง'}
                     </button>
                   </th>
                 ) : (
@@ -2276,17 +2279,29 @@ export const PartMasterView: React.FC = () => {
                       onClick={() => toggleGroupCollapse('regrindMatrix')}
                       className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
                     >
-                      + 6 Cols
+                      {isEn ? '+ 6 Cols' : '+ 6 ช่อง'}
                     </button>
                   </th>
                 ) : (
                   <>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-emerald-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">New Spec (mm)</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-amber-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">Scrap Limit</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">1 time (mm)</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Total (mm)</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">Max Cycles</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-purple-200 border-b border-r border-[#666666] bg-[#555566] min-w-[120px]">Note / Standard</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-emerald-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">
+                      {isEn ? 'New (mm)' : 'ขนาดใหม่ (mm)'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-amber-300 border-b border-r border-[#666666] bg-[#555566] min-w-[70px]">
+                      {isEn ? 'Min Limit' : 'ขนาดต่ำสุด'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">
+                      {isEn ? 'Per Grind' : 'เจียร/ครั้ง (mm)'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">
+                      {isEn ? 'Total (mm)' : 'เจียรรวม (mm)'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-purple-300 border-b border-r border-[#666666] bg-[#555566] min-w-[60px]">
+                      {isEn ? 'Max Cycles' : 'รอบสูงสุด'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-purple-200 border-b border-r border-[#666666] bg-[#555566] min-w-[120px]">
+                      {isEn ? 'Notes / Std' : 'หมายเหตุ / มาตรฐาน'}
+                    </th>
                   </>
                 )}
 
@@ -2298,20 +2313,26 @@ export const PartMasterView: React.FC = () => {
                       onClick={() => toggleGroupCollapse('pricing')}
                       className="text-[10px] font-bold hover:text-white cursor-pointer whitespace-nowrap"
                     >
-                      + 3 Cols
+                      {isEn ? '+ 3 Cols' : '+ 3 ช่อง'}
                     </button>
                   </th>
                 ) : (
                   <>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (THB)</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">Price (USD)</th>
-                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-slate-200 border-b border-r border-[#666666] bg-[#555566] min-w-[100px]">Supplier</th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">
+                      {isEn ? 'Price (THB)' : 'ราคา (บาท)'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1 text-center text-cyan-300 border-b border-r border-[#666666] bg-[#555566] min-w-[80px]">
+                      {isEn ? 'Price (USD)' : 'ราคา (USD)'}
+                    </th>
+                    <th className="sticky top-[27px] z-20 py-1 px-1.5 text-slate-200 border-b border-r border-[#666666] bg-[#555566] min-w-[100px]">
+                      {isEn ? 'Supplier' : 'ผู้จำหน่าย'}
+                    </th>
                   </>
                 )}
 
                 {/* 5. Actions */}
                 <th className="sticky top-[27px] z-20 py-1 px-1.5 text-center text-[#FFCC00] border-b border-[#666666] bg-[#4a4a5a] w-24">
-                  Actions
+                  {isEn ? 'Actions' : 'จัดการ'}
                 </th>
               </tr>
             </thead>

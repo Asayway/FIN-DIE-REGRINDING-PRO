@@ -16,7 +16,10 @@ if exist ".env" (
   for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
     set "KEY=%%~A"
     set "VAL=%%~B"
-    if /I "!KEY!"=="PORT" if not "!VAL!"=="" set "SERVER_PORT=!VAL!"
+    if /I "!KEY!"=="PORT" if not "!VAL!"=="" (
+      set "VAL=!VAL: =!"
+      if not "!VAL!"=="" set "SERVER_PORT=!VAL!"
+    )
   )
 )
 

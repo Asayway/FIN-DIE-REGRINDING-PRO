@@ -276,10 +276,10 @@ export const LineDieSpecificationView: React.FC<LineDieSpecificationViewProps> =
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm sm:text-base font-extrabold text-white font-mono tracking-wide">
-                {isEn ? 'UNIFIED 7-LINES DIE SPEC MATRIX' : 'ตั้งค่าสเปกแม่พิมพ์สายการผลิตทั้งหมด (UNIFIED 7-LINES DIE SPEC MATRIX)'}
+                {isEn ? 'Line Die Specifications (7 Lines)' : 'สเปกแม่พิมพ์ไลน์ผลิต (7 ไลน์)'}
               </h2>
               <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-500 text-cyan-300 font-mono text-[10px] font-black">
-                7 LINES ALL-IN-ONE
+                {isEn ? 'ALL 7 LINES' : 'ครบทั้ง 7 ไลน์'}
               </span>
             </div>
           </div>
@@ -291,10 +291,10 @@ export const LineDieSpecificationView: React.FC<LineDieSpecificationViewProps> =
             type="button"
             onClick={handleResetToDefaults}
             className="px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
-            title={isEn ? 'Restore all 7 production line specs to factory defaults' : 'คืนค่าสเปกแม่พิมพ์ทั้ง 7 ไลน์ กลับเป็นค่าเริ่มต้นมาตรฐานโรงงาน (Default Specs)'}
+            title={isEn ? 'Restore all 7 production line specs to factory defaults' : 'คืนค่าสเปกแม่พิมพ์ทั้ง 7 ไลน์ กลับเป็นค่าเริ่มต้นโรงงาน'}
           >
             <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{isEn ? 'Reset Defaults' : 'คืนค่าเริ่มต้น (Default Specs)'}</span>
+            <span>{isEn ? 'Reset Defaults' : 'คืนค่าเริ่มต้น'}</span>
           </button>
 
           <button
@@ -309,7 +309,7 @@ export const LineDieSpecificationView: React.FC<LineDieSpecificationViewProps> =
             className="px-3.5 py-1.5 bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-extrabold rounded-lg text-xs flex items-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 text-slate-950" />
-            <span>{isEn ? '+ Add New Part' : '+ เพิ่มชิ้นส่วนใหม่ (ADD NEW PART)'}</span>
+            <span>{isEn ? 'Add Part' : 'เพิ่มชิ้นส่วน'}</span>
           </button>
         </div>
       </div>
@@ -326,31 +326,31 @@ export const LineDieSpecificationView: React.FC<LineDieSpecificationViewProps> =
                 <th className="py-2.5 px-3 font-extrabold w-32 border-r border-slate-800">
                   <div className="flex items-center gap-1.5">
                     <Factory className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>{isEn ? '1. LINE' : '1. LINE (ไลน์ผลิต)'}</span>
+                    <span>{isEn ? '1. Line' : '1. ไลน์ผลิต'}</span>
                   </div>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-36 border-r border-slate-800">
-                  <span>{isEn ? '2. TUBE SIZE' : '2. TUBE SIZE (ท่อ)'}</span>
+                  <span>{isEn ? '2. Tube Size' : '2. ขนาดท่อ'}</span>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-40 border-r border-slate-800">
-                  <span>{isEn ? '3. FIN TYPE' : '3. FIN TYPE (ลายฟิน)'}</span>
+                  <span>{isEn ? '3. Fin Type' : '3. ลายฟิน'}</span>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-32 border-r border-slate-800">
-                  <span>{isEn ? '4. PITCH' : '4. PITCH (พิตช์)'}</span>
+                  <span>{isEn ? '4. Pitch' : '4. ระยะพิตช์'}</span>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-36 border-r border-slate-800">
-                  <span>{isEn ? '5. MATERIAL' : '5. MATERIAL (วัสดุ)'}</span>
+                  <span>{isEn ? '5. Material' : '5. วัสดุ'}</span>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-44 border-r border-slate-800">
-                  <span>{isEn ? '6. DIE CODE' : '6. DIE CODE (รหัสแม่พิมพ์)'}</span>
+                  <span>{isEn ? '6. Die Code' : '6. รหัสแม่พิมพ์'}</span>
                 </th>
                 <th className="py-2.5 px-2.5 font-extrabold w-28 border-r border-slate-800">
-                  <span>{isEn ? '7. SPM' : '7. SPM (สปีด)'}</span>
+                  <span>{isEn ? '7. SPM' : '7. ความเร็ว (SPM)'}</span>
                 </th>
                 <th className="py-2.5 px-3 font-extrabold">
                   <div className="flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>{isEn ? '8. NOTE & REMARKS' : '8. NOTE & REMARKS (หมายเหตุ / กรอกรายละเอียด Free style)'}</span>
+                    <span>{isEn ? '8. Remarks' : '8. หมายเหตุ'}</span>
                   </div>
                 </th>
               </tr>
@@ -490,7 +490,7 @@ export const LineDieSpecificationView: React.FC<LineDieSpecificationViewProps> =
                         value={cfg.notes !== undefined ? cfg.notes : ''}
                         onChange={(e) => handleNoteChange(line.id, e.target.value)}
                         onBlur={() => handleNoteBlur(line.id)}
-                        placeholder={isEn ? 'Enter remarks / operating notes...' : 'พิมพ์บันทึกหมายเหตุ / รายละเอียดการทำงาน (Free style)...'}
+                        placeholder={isEn ? 'Enter remarks / notes...' : 'ระบุหมายเหตุเพิ่มเติม...'}
                         className="w-full bg-[#070d1a] border border-slate-700/80 hover:border-cyan-400 focus:border-cyan-400 rounded-lg px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 font-thai focus:outline-none focus:bg-[#0c162d] transition-all"
                       />
                     </td>

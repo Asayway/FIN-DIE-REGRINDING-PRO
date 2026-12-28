@@ -442,14 +442,14 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
             onChange={e => setTableStatusFilter(e.target.value)}
             className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none font-bold cursor-pointer"
           >
-            <option value="ALL">{isEnglish ? 'All Statuses' : 'ทุกสถานะ (All Statuses)'}</option>
-            <option value="EMERGENCY">{isEnglish ? '🚨 Urgent #1' : '🚨 งานด่วน #1 (Urgent Job)'}</option>
-            <option value="IN_PROCESS">{isEnglish ? '⚡ Grinding (In-Process)' : '⚡ กำลังเจียร (In-Process)'}</option>
-            <option value="WAITING">{isEnglish ? '⏳ Waiting Queue' : '⏳ รอคิวเจียร (Waiting Queue)'}</option>
-            <option value="POSTPONED">{isEnglish ? '🟡 Postponed' : '🟡 งานเลื่อน (Postponed / Shifted)'}</option>
-            <option value="READY">{isEnglish ? '🔵 Ready for QC' : '🔵 งานเจียรเสร็จแล้ว (รอตรวจ QC)'}</option>
-            <option value="COMPLETED">{isEnglish ? '🟢 QC Passed (Done)' : '🟢 งานเสร็จสมบูรณ์ (QC ผ่าน)'}</option>
-            <option value="SCRAP">{isEnglish ? '❌ Cancelled / Scrapped' : '❌ ยกเลิก / คัดทิ้ง (ครบลิมิตเจียร)'}</option>
+            <option value="ALL">{isEnglish ? 'All Statuses' : 'ทุกสถานะ'}</option>
+            <option value="EMERGENCY">{isEnglish ? '🚨 Urgent #1' : '🚨 ด่วน #1'}</option>
+            <option value="IN_PROCESS">{isEnglish ? '⚡ Grinding' : '⚡ กำลังเจียร'}</option>
+            <option value="WAITING">{isEnglish ? '⏳ Waiting' : '⏳ รอคิวเจียร'}</option>
+            <option value="POSTPONED">{isEnglish ? '🟡 Postponed' : '🟡 งานเลื่อน'}</option>
+            <option value="READY">{isEnglish ? '🔵 Ready for QC' : '🔵 รอตรวจ QC'}</option>
+            <option value="COMPLETED">{isEnglish ? '🟢 QC Passed' : '🟢 ผ่าน QC'}</option>
+            <option value="SCRAP">{isEnglish ? '❌ Scrapped' : '❌ คัดทิ้ง'}</option>
           </select>
 
           {/* Daily / Weekly / Monthly Quick Filter + Custom Date Range Picker */}
@@ -511,25 +511,25 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
               <tr>
                 <th className="px-2 py-2.5 text-center w-9">#</th>
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Status' : 'สถานะ'}</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">Job Code</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Scheduled Date' : 'วันที่ลงคิว'}</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Completed Date' : 'วันที่เจียรเสร็จสิ้น'}</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Job Code' : 'รหัสใบงาน'}</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Scheduled' : 'วันที่ลงคิว'}</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Completed' : 'วันที่เสร็จ'}</th>
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Line' : 'ไลน์'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Die Code' : 'แม่พิมพ์'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Part Name' : 'ชื่อชิ้นงาน'}</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Drawing Code' : 'Drawing Code'}</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Drawing No.' : 'เลขแบบ'}</th>
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Qty' : 'จำนวน'}</th>
-                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'New Spec' : 'สเปคซื้อใหม่'}</th>
-                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Before Grind' : 'ก่อนเจียร'}</th>
-                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'After Grind' : 'หลังเจียร'}</th>
-                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Scrap Limit' : 'ระยะ Min'}</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Defect Reason' : 'สาเหตุ / Defect Reason'}</th>
-                <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Grind Time (min)' : 'เวลาเจียร (นาที)'}</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'New Spec' : 'สเปคใหม่'}</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Before' : 'ก่อนเจียร'}</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'After' : 'หลังเจียร'}</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Min Limit' : 'ขนาดต่ำสุด'}</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Reason' : 'สาเหตุ'}</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Time (min)' : 'เวลาเจียร (นาที)'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Labor Cost' : 'ค่าแรง'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'New Price' : 'ราคาซื้อใหม่'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap text-rose-300">{isEnglish ? 'Scrap Loss' : 'มูลค่าคัดทิ้ง'}</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">{isEnglish ? 'Net Saving' : 'ประหยัดสุทธิ'}</th>
-                <th className="px-2 py-2.5 text-center whitespace-nowrap">Saving %</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Saving %' : 'ประหยัด %'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Operator' : 'ช่างเจียร'}</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">{isEnglish ? 'Remarks' : 'หมายเหตุ'}</th>
                 <th className="px-2 py-2.5 text-center whitespace-nowrap">{isEnglish ? 'Actions' : 'จัดการ'}</th>

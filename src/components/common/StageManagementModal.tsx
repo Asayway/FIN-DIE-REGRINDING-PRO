@@ -360,13 +360,13 @@ export const StageManagementModal: React.FC<StageManagementModalProps> = ({
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5 text-xs font-mono">
                   <Filter className="w-3.5 h-3.5 text-[#00FF00]" />
-                  <span className="text-slate-400 font-bold">{isEn ? 'Filter Stage:' : 'กรองตาม Stage:'}</span>
+                  <span className="text-slate-400 font-bold">{isEn ? 'Stage:' : 'กรองสเตจ:'}</span>
                   <select
                     value={stageFilter}
                     onChange={e => setStageFilter(e.target.value)}
                     className="bg-[#111827] text-[#00FF00] border border-slate-700 px-2 py-1 text-xs font-bold rounded-lg focus:outline-none focus:border-[#00FF00] cursor-pointer"
                   >
-                    <option value="ALL">{isEn ? 'All Stages' : 'ทุกสเตจ (All Stages)'}</option>
+                    <option value="ALL">{isEn ? 'All Stages' : 'ทุกสเตจ'}</option>
                     {allStageGroups.map(stg => (
                       <option key={stg} value={stg} className="bg-[#111827] text-white">
                         {stg}

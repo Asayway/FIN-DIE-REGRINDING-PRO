@@ -511,7 +511,7 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                   className="bg-transparent text-[#00FF00] font-mono text-xs font-bold focus:outline-none cursor-pointer w-full"
                 >
                   <option value="ALL" className="bg-[#111111] text-white">
-                    {language === 'TH' ? 'ทุกสเตจ (All Stages)' : 'All Stages'}
+                    {isEn ? 'All Stages' : 'ทุกสเตจ'}
                   </option>
                   {stageOptions.map(stage => (
                     <option key={stage} value={stage} className="bg-[#111111] text-white">
@@ -525,10 +525,10 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                 type="button"
                 onClick={() => setIsStageManagerOpen(true)}
                 className="px-2.5 py-1.5 bg-[#1a1a1a] hover:bg-[#252525] text-[#00FF00] border border-[#666666] text-xs font-bold rounded flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap"
-                title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการ Stage'}
+                title={isEn ? 'Open Stage Grouping & Management' : 'เปิดหน้าต่างจัดกลุ่มและจัดการสเตจ'}
               >
                 <Sliders className="w-3.5 h-3.5 text-[#00FF00]" />
-                <span>⚙️ {language === 'TH' ? 'จัดกลุ่ม Stage' : 'Group Stages'}</span>
+                <span>{isEn ? 'Group Stages' : 'จัดกลุ่มสเตจ'}</span>
               </button>
             </div>
 
@@ -540,9 +540,9 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={
-                  language === 'TH'
-                    ? 'ค้นหาชื่อชิ้นส่วน หรือ Stage...'
-                    : 'Search Part Name or Stage...'
+                  isEn
+                    ? 'Search part or stage...'
+                    : 'ค้นหาชื่อชิ้นส่วน หรือสเตจ...'
                 }
                 className="w-full pl-8 pr-7 py-1.5 bg-[#1a1a1a] border border-[#666666] text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#00FF00]"
               />
@@ -600,7 +600,7 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                   className="px-3.5 py-1.5 bg-[#1a1a1a] hover:bg-[#262626] text-[#00FF00] border border-[#00FF00] font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตัวเลขในตาราง (Edit Cells)'}</span>
+                  <span>{isEn ? 'Edit Cells' : 'แก้ไขตาราง'}</span>
                 </button>
               </>
             )}
@@ -617,13 +617,13 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-[#00FF00]" />
             <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
-              {isEn ? `INSTALLED QUANTITY MATRIX (${matrixRows.length} items)` : `INSTALLED QUANTITY MATRIX (${matrixRows.length} รายการ)`}
+              {isEn ? `INSTALL QTY MATRIX (${matrixRows.length} items)` : `ตารางจำนวนติดตั้งชิ้นส่วน (${matrixRows.length} รายการ)`}
             </span>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-[#00FF00]"></span>
-              <span>{isEn ? 'Locked Sticky Header' : 'หัวตารางล็อกคงที่ (Locked Sticky Header)'}</span>
+              <span>{isEn ? 'Locked Header' : 'ล็อกหัวตาราง'}</span>
             </span>
           </div>
         </div>
@@ -641,19 +641,19 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
                   colSpan={3} 
                   className="sticky top-0 z-20 bg-[#444455] text-white font-black py-1.5 px-1.5 border-b border-r border-[#666666] text-left uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  1. PART IDENTIFICATION
+                  {isEn ? '1. PART INFO' : '1. ข้อมูลชิ้นส่วน'}
                 </th>
                 <th 
                   colSpan={8} 
                   className="sticky top-0 z-20 bg-[#3a3a4a] text-[#00FF00] font-black py-1.5 px-1.5 border-b border-r border-[#666666] text-center uppercase tracking-wider text-[11px] shadow-xs"
                 >
-                  2. INSTALL QUANTITY BY LINE (EA)
+                  {isEn ? '2. INSTALL QTY BY LINE (EA)' : '2. จำนวนติดตั้งต่อไลน์ (ชิ้น)'}
                 </th>
                 <th 
                   colSpan={1} 
                   className="sticky top-0 z-20 bg-[#444455] text-[#FFCC00] font-black py-1.5 px-1.5 border-b border-[#666666] text-center uppercase tracking-wider text-[11px] shadow-xs w-20"
                 >
-                  3. ACTIONS
+                  {isEn ? '3. ACTIONS' : '3. จัดการ'}
                 </th>
               </tr>
 
@@ -661,17 +661,17 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
               <tr className="text-white font-bold text-[10px] select-none">
                 {/* Col: No */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 w-8 text-center border-b border-r border-[#666666] bg-[#555566]">
-                  No
+                  {isEn ? 'No.' : 'ลำดับ'}
                 </th>
 
                 {/* Col: Stage */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 min-w-[140px] w-36 text-center border-b border-r border-[#666666] bg-[#555566]">
-                  Stage
+                  {isEn ? 'Stage' : 'สเตจ'}
                 </th>
 
                 {/* Col: Part Name */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 min-w-[120px] text-left border-b border-r border-[#666666] bg-[#555566]">
-                  Part Name
+                  {isEn ? 'Part Name' : 'ชื่อชิ้นส่วน'}
                 </th>
 
                 {/* Col: E1 */}
@@ -718,12 +718,12 @@ export const InstallQuantityMatrixView: React.FC<InstallQuantityMatrixViewProps>
 
                 {/* Col: Total */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 w-14 text-center bg-[#444455] text-[#FFCC00] font-bold border-b border-r border-[#666666]">
-                  Total
+                  {isEn ? 'Total' : 'รวม'}
                 </th>
 
                 {/* Col: Actions */}
                 <th className="sticky top-[27px] z-20 py-1 px-1 w-16 text-center bg-[#444455] text-[#FFCC00] font-bold border-b border-[#666666]">
-                  Actions
+                  {isEn ? 'Actions' : 'จัดการ'}
                 </th>
               </tr>
             </thead>

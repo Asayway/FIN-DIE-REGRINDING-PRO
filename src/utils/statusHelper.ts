@@ -229,7 +229,7 @@ export function getUnifiedStatusMeta(item: any, lang?: string): UnifiedStatusMet
     case 'IN_PROCESS':
       return {
         key: 'IN_PROCESS',
-        label: isEn ? '⚡ Grinding (In-Process)' : '⚡ กำลังเจียร (In-Process)',
+        label: isEn ? '⚡ Grinding' : '⚡ กำลังเจียร',
         shortLabel: isEn ? 'Grinding' : 'กำลังเจียร',
         badgeClass: 'bg-purple-600 text-white font-black shadow-[0_0_12px_rgba(168,85,247,0.5)] border border-purple-400 animate-pulse',
         cardClass: 'bg-purple-950/40 border-purple-400/80 shadow-[0_0_18px_rgba(168,85,247,0.25)] ring-1 ring-purple-400/50 hover:border-purple-300',

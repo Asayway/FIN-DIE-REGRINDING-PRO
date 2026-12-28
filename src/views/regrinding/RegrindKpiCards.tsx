@@ -103,7 +103,7 @@ export const RegrindKpiCards: React.FC<RegrindKpiCardsProps> = ({
         <div className="flex items-center justify-between mb-2">
           <span className="text-[11px] font-bold tracking-tight text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
-            กำลังเจียร (In-Process)
+            กำลังเจียร
           </span>
           <span className="p-1.5 rounded-lg bg-sky-100 dark:bg-sky-950/80 text-sky-700 dark:text-sky-400 group-hover:scale-110 transition-transform">
             <Wrench className="w-4 h-4 animate-spin-slow" />
