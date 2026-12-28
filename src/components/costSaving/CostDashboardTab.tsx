@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   TrendingUp,
   Wrench,
@@ -245,6 +245,87 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
   };
 }
 
+const COMPOSED_MARGIN_LABELS = { top: 28, right: 12, left: -10, bottom: 0 };
+const COMPOSED_MARGIN_COMPACT = { top: 6, right: 6, left: -10, bottom: 0 };
+const LINE_MARGIN_LABELS = { top: 28, right: 28, left: -6, bottom: 0 };
+const LINE_MARGIN_COMPACT = { top: 6, right: 14, left: -6, bottom: 0 };
+const COMPOSED_TOOLTIP_STYLE = {
+  backgroundColor: '#090d16',
+  borderColor: 'rgba(255,255,255,0.12)',
+  borderRadius: '0.5rem',
+  fontSize: '12px',
+  color: '#f8fafc'
+};
+const LINE_TOOLTIP_STYLE = {
+  backgroundColor: '#090d16',
+  borderColor: 'rgba(16,185,129,0.35)',
+  borderRadius: '0.5rem',
+  fontSize: '12px',
+  color: '#f8fafc'
+};
+const CHART_LEGEND_STYLE = { fontSize: '11px', paddingTop: '2px' };
+const SAVING_PCT_DOT = { r: 2.5, fill: '#38bdf8' };
+const CUMULATIVE_SAVING_DOT = { r: 2.5, fill: '#10b981', strokeWidth: 0 };
+const CUMULATIVE_SAVING_ACTIVE_DOT = { r: 4.5, fill: '#34d399' };
+
+function formatCompactThbLabel(val: number): string {
+  const sign = val < 0 ? '-' : '';
+  const abs = Math.abs(val);
+  if (abs >= 1_000_000) return `${sign}฿${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 100_000) return `${sign}฿${Math.round(abs / 1_000)}k`;
+  if (abs >= 1_000) return `${sign}฿${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return `${sign}฿${Math.round(abs)}`;
+}
+
+const formatBarYAxisTick = (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v));
+const formatPctYAxisTick = (v: number) => `${v}%`;
+const formatCumulativeYAxisTick = (v: number) =>
+  v >= 1000000 ? `${(v / 1000000).toFixed(1)}M` : v >= 1000 ? `${Math.round(v / 1000)}k` : String(v);
+const formatTooltipLabel = (label: any, payload: any) => payload?.[0]?.payload?.tooltipLabel || label;
+const formatComposedTooltipValue = (value: any, name: string) =>
+  name === 'Saving %' ? [`${value}%`, name] : [`฿${Number(value).toLocaleString()}`, name];
+const formatCurrencyTooltipValue = (value: any, name: string) => [`฿${Number(value).toLocaleString()}`, name];
+
+interface TvAutoRefreshControlProps {
+  isEn: boolean;
+  onRefresh: () => void;
+}
+
+const TvAutoRefreshControl: React.FC<TvAutoRefreshControlProps> = React.memo(({ isEn, onRefresh }) => {
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [countdown, setCountdown] = useState<number>(30);
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = setInterval(() => {
+      setCountdown(prev => {
+        if (prev <= 1) {
+          onRefreshRef.current();
+          return 30;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [autoRefresh]);
+
+  return (
+    <div className="flex items-center gap-2 bg-slate-950 border border-white/10 px-3 py-1 rounded-lg font-mono text-xs text-cyan-300">
+      <span>{isEn ? `Auto-refresh: ${countdown}s` : `รีเฟรชอัตโนมัติ: ${countdown}s`}</span>
+      <button
+        type="button"
+        onClick={() => setAutoRefresh(prev => !prev)}
+        className="p-1 hover:bg-white/10 rounded cursor-pointer"
+        title={isEn ? (autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh') : autoRefresh ? 'หยุดรีเฟรชชั่วคราว' : 'เริ่มรีเฟรชอัตโนมัติ'}
+      >
+        {autoRefresh ? <Pause className="w-3.5 h-3.5 text-amber-400" /> : <Play className="w-3.5 h-3.5 text-emerald-400" />}
+      </button>
+    </div>
+  );
+});
+
 export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   filters,
   onFilterChange,
@@ -257,8 +338,6 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const nativeFullscreenEnteredRef = useRef<boolean>(false);
   const [isTvMode, setIsTvMode] = useState<boolean>(false);
-  const [tvAutoRefresh, setTvAutoRefresh] = useState<boolean>(true);
-  const [tvCountdown, setTvCountdown] = useState<number>(30);
   const [lastRefreshTime, setLastRefreshTime] = useState<string>(() =>
     new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   );
@@ -268,15 +347,6 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   const [topDisplayLimit, setTopDisplayLimit] = useState<5 | 10>(5);
   const [chartViewMode, setChartViewMode] = useState<'SPLIT' | 'TREND' | 'CUMULATIVE'>('SPLIT');
   const [showChartDataLabels, setShowChartDataLabels] = useState<boolean>(true);
-
-  const formatCompactThbLabel = (val: number): string => {
-    const sign = val < 0 ? '-' : '';
-    const abs = Math.abs(val);
-    if (abs >= 1_000_000) return `${sign}฿${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-    if (abs >= 100_000) return `${sign}฿${Math.round(abs / 1_000)}k`;
-    if (abs >= 1_000) return `${sign}฿${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-    return `${sign}฿${Math.round(abs)}`;
-  };
 
   // Live reactive data subscriptions across the entire application
   const [allTickets, setAllTickets] = useState<RegrindWorkTicket[]>(() => regrindService.getQueueTickets());
@@ -290,7 +360,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   );
   const [lineConfigs, setLineConfigs] = useState(() => storageService.getLineConfigs());
 
-  const refreshLiveData = () => {
+  const refreshLiveData = useCallback(() => {
     setAllTickets(regrindService.getQueueTickets());
     setRegrindRecords(storageService.getRegrindRecords());
     setPartMasters(storageService.getPartMasters());
@@ -300,7 +370,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     setLastRefreshTime(
       new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     );
-  };
+  }, []);
 
   useEffect(() => {
     regrindService.syncAllQueueTicketsToMasterLogs();
@@ -314,21 +384,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       unsub1();
       unsub2();
     };
-  }, []);
-
-  useEffect(() => {
-    if (!isTvMode || !tvAutoRefresh) return;
-    const timer = setInterval(() => {
-      setTvCountdown(prev => {
-        if (prev <= 1) {
-          refreshLiveData();
-          return 30;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isTvMode, tvAutoRefresh]);
+  }, [refreshLiveData]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -344,7 +400,6 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   }, []);
 
   const enterFullscreenMode = async () => {
-    setTvCountdown(30);
     setIsTvMode(true);
     try {
       if (!document.fullscreenElement) {
@@ -703,6 +758,95 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       dailyHasNightShift: hasNightShift
     };
   }, [filters.periodType, filters.year, filters.month, activeSelectedDate, lineFilteredRecords, periodFilteredRecords, partMasters, isEn, monthNamesShort]);
+
+  const renderSavingBarLabel = useCallback(
+    (props: any) => {
+      const idx = typeof props.index === 'number' ? props.index : -1;
+      const pt = idx >= 0 ? trendChartData[idx] : undefined;
+      if (!pt || pt.count <= 0) return null;
+      const cx = Number(props.x || 0) + Number(props.width || 0) / 2;
+      const rawY = Number(props.y || 0);
+      const height = Number(props.height || 0);
+      // Place inside upper green bar when near top edge so it never collides with Saving % dot label above
+      const cy = rawY < 42 && height >= 26 ? rawY + 18 : Math.max(12, rawY - 6);
+      const anchor = idx === trendChartData.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle';
+      return (
+        <text
+          x={cx}
+          y={cy}
+          textAnchor={anchor}
+          fill="#34d399"
+          stroke="#080c15"
+          strokeWidth={3.5}
+          paintOrder="stroke"
+          fontSize={10.5}
+          fontWeight={700}
+          className="font-mono tabular-nums pointer-events-none"
+        >
+          {formatCompactThbLabel(Number(props.value || 0))}
+        </text>
+      );
+    },
+    [trendChartData]
+  );
+
+  const renderSavingPctLabel = useCallback(
+    (props: any) => {
+      const idx = typeof props.index === 'number' ? props.index : -1;
+      const pt = idx >= 0 ? trendChartData[idx] : undefined;
+      if (!pt || pt.count <= 0) return null;
+      const cx = Number(props.x || 0);
+      const rawY = Number(props.y || 0);
+      const cy = rawY < 16 ? rawY + 14 : rawY - 10;
+      const anchor = idx === trendChartData.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle';
+      return (
+        <text
+          x={cx}
+          y={cy}
+          textAnchor={anchor}
+          fill="#38bdf8"
+          stroke="#080c15"
+          strokeWidth={3.5}
+          paintOrder="stroke"
+          fontSize={10}
+          fontWeight={700}
+          className="font-mono tabular-nums pointer-events-none"
+        >
+          {`${Number(props.value || 0).toFixed(1).replace(/\.0$/, '')}%`}
+        </text>
+      );
+    },
+    [trendChartData]
+  );
+
+  const renderCumulativeSavingLabel = useCallback(
+    (props: any) => {
+      const idx = typeof props.index === 'number' ? props.index : -1;
+      const pt = idx >= 0 ? trendChartData[idx] : undefined;
+      if (!pt || pt.count <= 0) return null;
+      const cx = Number(props.x || 0);
+      const rawY = Number(props.y || 0);
+      const cy = rawY < 20 ? rawY + 15 : rawY - 9;
+      const anchor = idx === trendChartData.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle';
+      return (
+        <text
+          x={cx}
+          y={cy}
+          textAnchor={anchor}
+          fill="#34d399"
+          stroke="#080c15"
+          strokeWidth={3.5}
+          paintOrder="stroke"
+          fontSize={10.5}
+          fontWeight={700}
+          className="font-mono tabular-nums pointer-events-none"
+        >
+          {formatCompactThbLabel(Number(props.value || 0))}
+        </text>
+      );
+    },
+    [trendChartData]
+  );
 
   // Compact Line Chips for quick click-filter inside the Full-Width Chart header
   const lineQuickChips = useMemo(() => {
@@ -1600,7 +1744,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     <ResponsiveContainer width="100%" height="100%">
                       <ComposedChart
                         data={trendChartData}
-                        margin={{ top: showChartDataLabels ? 22 : 6, right: 6, left: -10, bottom: 0 }}
+                        margin={showChartDataLabels ? COMPOSED_MARGIN_LABELS : COMPOSED_MARGIN_COMPACT}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" vertical={false} />
                         <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} tickLine={false} />
@@ -1609,7 +1753,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           stroke="#94a3b8"
                           fontSize={11}
                           tickLine={false}
-                          tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
+                          tickFormatter={formatBarYAxisTick}
                         />
                         <YAxis
                           yAxisId="right"
@@ -1618,23 +1762,14 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           fontSize={11}
                           tickLine={false}
                           domain={[0, 100]}
-                          tickFormatter={(v: number) => `${v}%`}
+                          tickFormatter={formatPctYAxisTick}
                         />
                         <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#090d16',
-                            borderColor: 'rgba(255,255,255,0.12)',
-                            borderRadius: '0.5rem',
-                            fontSize: '12px',
-                            color: '#f8fafc'
-                          }}
-                          labelFormatter={(label, payload) => payload?.[0]?.payload?.tooltipLabel || label}
-                          formatter={(value: any, name: string) => {
-                            if (name === 'Saving %') return [`${value}%`, name];
-                            return [`฿${Number(value).toLocaleString()}`, name];
-                          }}
+                          contentStyle={COMPOSED_TOOLTIP_STYLE}
+                          labelFormatter={formatTooltipLabel}
+                          formatter={formatComposedTooltipValue}
                         />
-                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '2px' }} />
+                        <Legend wrapperStyle={CHART_LEGEND_STYLE} />
                         <Bar
                           yAxisId="left"
                           dataKey="avoided"
@@ -1642,6 +1777,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           fill="#334155"
                           radius={[3, 3, 0, 0]}
                           maxBarSize={28}
+                          isAnimationActive={false}
                         />
                         <Bar
                           yAxisId="left"
@@ -1650,34 +1786,10 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           fill="#10b981"
                           radius={[3, 3, 0, 0]}
                           maxBarSize={28}
+                          isAnimationActive={false}
                         >
                           {showChartDataLabels && (
-                            <LabelList
-                              dataKey="saving"
-                              content={(props: any) => {
-                                const idx = typeof props.index === 'number' ? props.index : -1;
-                                const pt = idx >= 0 ? trendChartData[idx] : undefined;
-                                if (!pt || pt.count <= 0) return null;
-                                const cx = Number(props.x || 0) + Number(props.width || 0) / 2;
-                                const cy = Math.max(12, Number(props.y || 0) - 5);
-                                return (
-                                  <text
-                                    x={cx}
-                                    y={cy}
-                                    textAnchor="middle"
-                                    fill="#34d399"
-                                    stroke="#080c15"
-                                    strokeWidth={3}
-                                    paintOrder="stroke"
-                                    fontSize={10.5}
-                                    fontWeight={700}
-                                    className="font-mono tabular-nums pointer-events-none"
-                                  >
-                                    {formatCompactThbLabel(Number(props.value || 0))}
-                                  </text>
-                                );
-                              }}
-                            />
+                            <LabelList dataKey="saving" content={renderSavingBarLabel} />
                           )}
                         </Bar>
                         <Bar
@@ -1687,6 +1799,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           fill="#f59e0b"
                           radius={[3, 3, 0, 0]}
                           maxBarSize={28}
+                          isAnimationActive={false}
                         />
                         <Line
                           yAxisId="right"
@@ -1695,36 +1808,11 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           name="Saving %"
                           stroke="#38bdf8"
                           strokeWidth={2}
-                          dot={{ r: 2.5, fill: '#38bdf8' }}
+                          dot={SAVING_PCT_DOT}
+                          isAnimationActive={false}
                         >
                           {showChartDataLabels && (
-                            <LabelList
-                              dataKey="savingPct"
-                              content={(props: any) => {
-                                const idx = typeof props.index === 'number' ? props.index : -1;
-                                const pt = idx >= 0 ? trendChartData[idx] : undefined;
-                                if (!pt || pt.count <= 0) return null;
-                                const cx = Number(props.x || 0);
-                                const rawY = Number(props.y || 0);
-                                const cy = rawY < 18 ? rawY + 14 : rawY - 8;
-                                return (
-                                  <text
-                                    x={cx}
-                                    y={cy}
-                                    textAnchor="middle"
-                                    fill="#38bdf8"
-                                    stroke="#080c15"
-                                    strokeWidth={3}
-                                    paintOrder="stroke"
-                                    fontSize={10}
-                                    fontWeight={700}
-                                    className="font-mono tabular-nums pointer-events-none"
-                                  >
-                                    {`${Number(props.value || 0).toFixed(1).replace(/\.0$/, '')}%`}
-                                  </text>
-                                );
-                              }}
-                            />
+                            <LabelList dataKey="savingPct" content={renderSavingPctLabel} />
                           )}
                         </Line>
                       </ComposedChart>
@@ -1765,7 +1853,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
                         data={trendChartData}
-                        margin={{ top: showChartDataLabels ? 22 : 6, right: 14, left: -6, bottom: 0 }}
+                        margin={showChartDataLabels ? LINE_MARGIN_LABELS : LINE_MARGIN_COMPACT}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" vertical={false} />
                         <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} tickLine={false} />
@@ -1773,63 +1861,26 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           stroke="#94a3b8"
                           fontSize={11}
                           tickLine={false}
-                          tickFormatter={(v: number) =>
-                            v >= 1000000
-                              ? `${(v / 1000000).toFixed(1)}M`
-                              : v >= 1000
-                              ? `${Math.round(v / 1000)}k`
-                              : String(v)
-                          }
+                          tickFormatter={formatCumulativeYAxisTick}
                         />
                         <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#090d16',
-                            borderColor: 'rgba(16,185,129,0.35)',
-                            borderRadius: '0.5rem',
-                            fontSize: '12px',
-                            color: '#f8fafc'
-                          }}
-                          labelFormatter={(label, payload) => payload?.[0]?.payload?.tooltipLabel || label}
-                          formatter={(value: any, name: string) => [`฿${Number(value).toLocaleString()}`, name]}
+                          contentStyle={LINE_TOOLTIP_STYLE}
+                          labelFormatter={formatTooltipLabel}
+                          formatter={formatCurrencyTooltipValue}
                         />
-                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '2px' }} />
+                        <Legend wrapperStyle={CHART_LEGEND_STYLE} />
                         <Line
                           type="monotone"
                           dataKey="cumulativeSaving"
                           name={isEn ? 'Cumulative Saving (฿)' : 'ยอดประหยัดสะสม (฿)'}
                           stroke="#10b981"
                           strokeWidth={2.5}
-                          dot={{ r: 2.5, fill: '#10b981', strokeWidth: 0 }}
-                          activeDot={{ r: 4.5, fill: '#34d399' }}
+                          dot={CUMULATIVE_SAVING_DOT}
+                          activeDot={CUMULATIVE_SAVING_ACTIVE_DOT}
+                          isAnimationActive={false}
                         >
                           {showChartDataLabels && (
-                            <LabelList
-                              dataKey="cumulativeSaving"
-                              content={(props: any) => {
-                                const idx = typeof props.index === 'number' ? props.index : -1;
-                                const pt = idx >= 0 ? trendChartData[idx] : undefined;
-                                if (!pt || pt.count <= 0) return null;
-                                const cx = Number(props.x || 0);
-                                const rawY = Number(props.y || 0);
-                                const cy = rawY < 18 ? rawY + 14 : rawY - 8;
-                                return (
-                                  <text
-                                    x={cx}
-                                    y={cy}
-                                    textAnchor="middle"
-                                    fill="#34d399"
-                                    stroke="#080c15"
-                                    strokeWidth={3}
-                                    paintOrder="stroke"
-                                    fontSize={10.5}
-                                    fontWeight={700}
-                                    className="font-mono tabular-nums pointer-events-none"
-                                  >
-                                    {formatCompactThbLabel(Number(props.value || 0))}
-                                  </text>
-                                );
-                              }}
-                            />
+                            <LabelList dataKey="cumulativeSaving" content={renderCumulativeSavingLabel} />
                           )}
                         </Line>
                         <Line
@@ -1840,6 +1891,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                           strokeWidth={1.75}
                           strokeDasharray="4 3"
                           dot={false}
+                          isAnimationActive={false}
                         />
                       </LineChart>
                     </ResponsiveContainer>
@@ -2284,8 +2336,8 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Main Content */}
-      {renderCoreDashboard()}
+      {/* Main Content (skip while TV fullscreen overlay is mounted to avoid duplicate Recharts observers) */}
+      {!isTvMode && renderCoreDashboard()}
 
       {/* UNIFIED FULLSCREEN VIEW MODAL */}
       {isTvMode && (
@@ -2302,16 +2354,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 bg-slate-950 border border-white/10 px-3 py-1 rounded-lg font-mono text-xs text-cyan-300">
-                <span>{isEn ? `Auto-refresh: ${tvCountdown}s` : `รีเฟรชอัตโนมัติ: ${tvCountdown}s`}</span>
-                <button
-                  type="button"
-                  onClick={() => setTvAutoRefresh(!tvAutoRefresh)}
-                  className="p-1 hover:bg-white/10 rounded cursor-pointer"
-                >
-                  {tvAutoRefresh ? <Pause className="w-3.5 h-3.5 text-amber-400" /> : <Play className="w-3.5 h-3.5 text-emerald-400" />}
-                </button>
-              </div>
+              <TvAutoRefreshControl isEn={isEn} onRefresh={refreshLiveData} />
 
               <button
                 type="button"
