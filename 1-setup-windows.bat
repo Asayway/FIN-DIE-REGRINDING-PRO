@@ -88,6 +88,16 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if not exist "dist\server.cjs" (
+  echo [ERROR] dist\server.cjs was not generated.
+  pause
+  exit /b 1
+)
+if not exist "dist\index.html" (
+  echo [ERROR] dist\index.html was not generated.
+  pause
+  exit /b 1
+)
 
 echo.
 echo ================================================================

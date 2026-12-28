@@ -14,7 +14,10 @@ if exist ".env" (
   for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
     set "KEY=%%~A"
     set "VAL=%%~B"
-    if /I "!KEY!"=="PORT" if not "!VAL!"=="" set "SERVER_PORT=!VAL!"
+    if /I "!KEY!"=="PORT" if not "!VAL!"=="" (
+      set "VAL=!VAL: =!"
+      if not "!VAL!"=="" set "SERVER_PORT=!VAL!"
+    )
   )
 )
 
@@ -64,13 +67,16 @@ if not exist "node_modules" (
   )
 )
 
-if not exist "dist\server.cjs" (
+set "NEED_BUILD=0"
+if not exist "dist\server.cjs" set "NEED_BUILD=1"
+if not exist "dist\index.html" set "NEED_BUILD=1"
+if "!NEED_BUILD!"=="1" (
   if "%BOOT_MODE%"=="1" (
-    echo [%DATE% %TIME%] [INFO] Building dist\server.cjs...>> "data\server-boot.log"
+    echo [%DATE% %TIME%] [INFO] Building production bundle ^(dist\server.cjs ^& dist\index.html^)...>> "data\server-boot.log"
     call npm run build >> "data\server-boot.log" 2>&1
     if errorlevel 1 exit /b 1
   ) else (
-    echo [INFO] Production build not found. Building now...
+    echo [INFO] Production build incomplete or missing. Building now...
     call npm run build
     if errorlevel 1 (
       echo [ERROR] Build failed.

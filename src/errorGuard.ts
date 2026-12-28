@@ -98,19 +98,27 @@ if (typeof window !== 'undefined') {
     };
   }
 
-  // 6. Safe modal shims to avoid iframe DOMExceptions
-  window.alert = function (msg?: any) {
-    console.warn('[Modal Notice]:', msg);
-  };
-  window.confirm = function () {
-    return true;
-  };
-  window.prompt = function () {
-    return null;
-  };
-  window.open = function () {
-    return null;
-  };
+  // 6. Safe modal shims to avoid iframe DOMExceptions (preview iframes only)
+  let isInIframe = false;
+  try {
+    isInIframe = window.self !== window.top;
+  } catch (_) {
+    isInIframe = true;
+  }
+  if (isInIframe) {
+    window.alert = function (msg?: any) {
+      console.warn('[Modal Notice]:', msg);
+    };
+    window.confirm = function () {
+      return true;
+    };
+    window.prompt = function () {
+      return null;
+    };
+    window.open = function () {
+      return null;
+    };
+  }
 }
 
 export {};

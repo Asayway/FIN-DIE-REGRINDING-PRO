@@ -1,10 +1,15 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { LocalJsonDb } from './server/localJsonDb';
 import { isSharedDbKey } from './src/shared/storageKeys';
+
+const isBundledDist = typeof __dirname !== 'undefined' && path.basename(__dirname) === 'dist';
+const APP_ROOT = isBundledDist ? path.resolve(__dirname, '..') : process.cwd();
+dotenv.config({ path: path.join(APP_ROOT, '.env') });
 
 interface SseClient {
   id: string;
@@ -13,17 +18,22 @@ interface SseClient {
 
 function getLanIpv4Addresses(): string[] {
   const interfaces = os.networkInterfaces();
-  const addresses: string[] = [];
+  const preferred: string[] = [];
+  const fallback: string[] = [];
 
   for (const netList of Object.values(interfaces)) {
     if (!netList) continue;
     for (const net of netList) {
-      if (net.family === 'IPv4' && !net.internal) {
-        addresses.push(net.address);
+      if (net.family !== 'IPv4' || net.internal) continue;
+      if (net.address.startsWith('169.254.')) {
+        fallback.push(net.address);
+      } else {
+        preferred.push(net.address);
       }
     }
   }
-  return Array.from(new Set(addresses));
+  const chosen = preferred.length > 0 ? preferred : fallback;
+  return Array.from(new Set(chosen));
 }
 
 async function startServer() {
@@ -33,8 +43,9 @@ async function startServer() {
     ? Math.floor(parsedPort)
     : 3000;
   const HOST = process.env.HOST || '0.0.0.0';
+  const resolvedDbDir = path.resolve(APP_ROOT, process.env.DB_DIR || 'data');
 
-  const db = new LocalJsonDb();
+  const db = new LocalJsonDb({ dbDir: resolvedDbDir });
   const sseClients = new Set<SseClient>();
 
   app.use(express.json({ limit: '50mb' }));
@@ -302,6 +313,11 @@ async function startServer() {
     }
   });
 
+  // Return JSON 404 for unknown API endpoints instead of SPA index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
   // Vite development middleware or static production serving
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -314,27 +330,74 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    const distPath = path.join(APP_ROOT, 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (!fs.existsSync(indexHtmlPath)) {
+      throw new Error(`Production web build not found at ${indexHtmlPath}. Please run "npm run build" first.`);
+    }
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store');
+          }
+        }
+      })
+    );
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(indexHtmlPath);
     });
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     const lanIps = getLanIpv4Addresses();
     console.log('================================================================');
     console.log(`[Fin Die Regrind Pro] Central Server running!`);
+    console.log(`  Mode      : ${process.env.NODE_ENV === 'production' ? 'production' : 'development'}`);
     console.log(`  Local URL : http://localhost:${PORT}`);
     if (lanIps.length > 0) {
       for (const ip of lanIps) {
         console.log(`  LAN URL   : http://${ip}:${PORT}   <-- Open from other PCs`);
       }
     }
+    console.log(`  App Root  : ${APP_ROOT}`);
     console.log(`  DB File   : ${db.dbFile}`);
     console.log(`  Backups   : ${db.backupDir} (keep max ${db.maxBackupFiles})`);
     console.log('================================================================');
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[ERROR] Port ${PORT} is already in use. Close the existing server or change PORT in .env.`);
+    } else {
+      console.error('[ERROR] Server failed to bind:', err);
+    }
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n[Fin Die Regrind Pro] Received ${signal}, shutting down cleanly...`);
+    clearInterval(heartbeatTimer);
+    for (const client of sseClients) {
+      try {
+        client.res.end();
+      } catch {
+        // ignore closed streams
+      }
+    }
+    sseClients.clear();
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 startServer().catch(err => {

@@ -66,12 +66,20 @@
           }
         }
 
-        // Avoid modal exceptions in sandboxed iframes
-        window.alert = function(m) { console.info('[Notice]:', m); };
-        window.confirm = function() { return true; };
-        window.prompt = function() { return null; };
-        window.open = function() { return null; };
-        window.print = function() { console.info('[Print suppressed in preview iframe]'); };
+        // Avoid modal/print exceptions in sandboxed preview iframes only; keep native printing on local/LAN browsers
+        var isInIframe = false;
+        try {
+          isInIframe = window.self !== window.top;
+        } catch (_) {
+          isInIframe = true;
+        }
+        if (isInIframe) {
+          window.alert = function(m) { console.info('[Notice]:', m); };
+          window.confirm = function() { return true; };
+          window.prompt = function() { return null; };
+          window.open = function() { return null; };
+          window.print = function() { console.info('[Print suppressed in preview iframe]'); };
+        }
 
         // Shims for Fullscreen & Clipboard
         if (typeof Element !== 'undefined' && Element.prototype.requestFullscreen) {
