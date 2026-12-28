@@ -16,6 +16,8 @@ import { ProductionLineId, RegrindingRecord } from '../../types';
 import { RegrindWorkTicket } from '../../types/regrind';
 import { storageService } from '../../services/storageService';
 import { regrindService } from '../../services/regrindService';
+import { costSavingService } from '../../services/costSavingService';
+import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
 import { DateRangeFilter, isDateInSelectedRange } from '../../components/common/DateRangeFilter';
 import { exportRegrindingHistoryExcel } from '../../utils/excelExport';
 import { UnifiedRegrindJobModal } from '../../components/modals/UnifiedRegrindJobModal';
@@ -619,7 +621,19 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
                     ? 0
                     : rec.laborCostThb !== undefined
                     ? rec.laborCostThb
-                    : Math.round((laborMinutes / 60) * 180);
+                    : rec.costBreakdownSnapshot?.step2TotalLaborCost !== undefined
+                    ? rec.costBreakdownSnapshot.step2TotalLaborCost
+                    : CostSavingCalculationService.calculateTrueJobCostStepByStep(
+                        CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+                          costSavingService.getActiveTrueCostProfile(),
+                          {
+                            totalHours: laborMinutes / 60,
+                            quantityPieces: qty,
+                            newPurchasePricePerPiece: 0,
+                            overrides: rec.costOverrides
+                          }
+                        )
+                      ).step2TotalLaborCost;
 
                   const exchangeRate = storageService.getUsdExchangeRate();
                   const scrapVal = resolveRecordScrapValuation(rec, partMaster, exchangeRate);
@@ -998,11 +1012,25 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
               const laborMins = inspectModalRecord.laborTimeMinutes !== undefined
                 ? inspectModalRecord.laborTimeMinutes
                 : Math.round((inspectModalRecord.laborHours !== undefined ? inspectModalRecord.laborHours : 1) * 60);
+              const fallbackCalc = !isScrapRec && inspectModalRecord.totalTrueCost === undefined && !inspectModalRecord.costBreakdownSnapshot
+                ? CostSavingCalculationService.calculateTrueJobCostStepByStep(
+                    CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+                      costSavingService.getActiveTrueCostProfile(),
+                      {
+                        totalHours: laborMins / 60,
+                        quantityPieces: qty,
+                        newPurchasePricePerPiece: unitNew,
+                        overrides: inspectModalRecord.costOverrides
+                      }
+                    )
+                  )
+                : undefined;
+              const snap = isScrapRec ? undefined : (inspectModalRecord.costBreakdownSnapshot || fallbackCalc);
               const totalGrind = isScrapRec
                 ? 0
                 : inspectModalRecord.totalTrueCost !== undefined
                 ? inspectModalRecord.totalTrueCost
-                : (inspectModalRecord.laborCostThb !== undefined ? inspectModalRecord.laborCostThb : Math.round((laborMins / 60) * 180)) + (Number(inspectModalRecord.sparePartsCost) || 0);
+                : (snap?.step5GrandTotalJobCost ?? ((inspectModalRecord.laborCostThb || 0) + (Number(inspectModalRecord.sparePartsCost) || 0)));
               const netSav = isScrapRec
                 ? 0
                 : inspectModalRecord.netSavingThb !== undefined
@@ -1011,21 +1039,51 @@ export const UnifiedMasterLogsView: React.FC<UnifiedMasterLogsViewProps> = ({
               const savPct = isScrapRec ? 0 : (totalNew > 0 ? Number(((netSav / totalNew) * 100).toFixed(1)) : 0);
 
               return (
-                <CostEquationCard
-                  isEnglish={isEnglish}
-                  quantity={qty}
-                  unitNewPriceThb={totalNew > 0 ? totalNew / qty : unitNew}
-                  totalNewPriceThb={totalNew}
-                  totalNewPriceUsd={scrapVal.replacementCostUsd}
-                  totalGrindCostThb={totalGrind}
-                  netSavingThb={netSav}
-                  savingPct={savPct}
-                  isScrapMode={isScrapRec}
-                  scrapClassification={scrapVal.scrapClassification}
-                  remainingLifePctBeforeScrap={scrapVal.remainingLifePctBeforeScrap}
-                  utilizedValueThb={scrapVal.utilizedValueThb}
-                  prematureScrapLossThb={scrapVal.prematureScrapLossThb}
-                />
+                <div className="space-y-2">
+                  <CostEquationCard
+                    isEnglish={isEnglish}
+                    quantity={qty}
+                    unitNewPriceThb={totalNew > 0 ? totalNew / qty : unitNew}
+                    totalNewPriceThb={totalNew}
+                    totalNewPriceUsd={scrapVal.replacementCostUsd}
+                    totalGrindCostThb={totalGrind}
+                    netSavingThb={netSav}
+                    savingPct={savPct}
+                    isScrapMode={isScrapRec}
+                    scrapClassification={scrapVal.scrapClassification}
+                    remainingLifePctBeforeScrap={scrapVal.remainingLifePctBeforeScrap}
+                    utilizedValueThb={scrapVal.utilizedValueThb}
+                    prematureScrapLossThb={scrapVal.prematureScrapLossThb}
+                  />
+                  {!isScrapRec && snap && (
+                    <div className="bg-slate-950/90 border border-cyan-500/30 rounded-xl p-2.5 font-mono text-[10.5px] space-y-1 tabular-nums">
+                      <div className="flex items-center justify-between border-b border-white/10 pb-1 text-slate-300">
+                        <span className="font-bold">
+                          {isEnglish ? 'Cost Snapshot Breakdown' : 'รายละเอียดต้นทุนที่บันทึกไว้'}
+                        </span>
+                        {inspectModalRecord.costProfileName && (
+                          <span className="text-[9.5px] text-cyan-300">{inspectModalRecord.costProfileName}</span>
+                        )}
+                      </div>
+                      <div className="flex justify-between text-cyan-300">
+                        <span>{isEnglish ? '1. Machine & Power' : '1. เครื่องจักร & ไฟฟ้า'}</span>
+                        <span>฿{snap.step1TotalMachineAndPower.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-purple-300">
+                        <span>{isEnglish ? `2. Labor (OT ${snap.otMultiplier}x)` : `2. ค่าแรง (OT ${snap.otMultiplier}x)`}</span>
+                        <span>฿{snap.step2TotalLaborCost.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-amber-300">
+                        <span>{isEnglish ? '3. Wheel & Consumables' : '3. หินเจียร & ของใช้'}</span>
+                        <span>฿{snap.step3TotalConsumables.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-blue-300">
+                        <span>{isEnglish ? '4. QC & Overhead' : '4. ตรวจ QC & ส่วนกลาง'}</span>
+                        <span>฿{snap.step4TotalQcAndOverhead.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
               );
             })()}
 

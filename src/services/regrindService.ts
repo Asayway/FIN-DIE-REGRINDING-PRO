@@ -21,7 +21,9 @@ import {
   resolveCanonicalAliasCode,
   resolveCanonicalPartSpecs
 } from '../utils/partMasterUtils';
-import { CostSavingCalculationService } from './costSavingCalculationService';
+import { CostSavingCalculationService, isOpenQueueStatusForCostRecalc } from './costSavingCalculationService';
+import { costSavingService } from './costSavingService';
+import { TrueCostFactorProfile } from '../types/costSaving';
 
 const STORAGE_KEYS = {
   QUEUE: 'fin_die_regrind_queue_v3',
@@ -206,14 +208,29 @@ class RegrindService {
             rowChanged = true;
           }
         } else if (nextTotalNew > 0) {
-          const laborCost = Math.round(((next.laborHours !== undefined ? next.laborHours : 1) * 60) / 60 * 180);
-          const spareCost = next.sparePartsCost || 0;
-          const totalCost = next.totalTrueCost !== undefined && next.totalTrueCost > 0
-            ? next.totalTrueCost
-            : laborCost + spareCost;
-          if (next.netSavingTHB === undefined || next.netSavingTHB <= 0) {
+          const activeProfile = costSavingService.getActiveTrueCostProfile();
+          const hasSnapshot = Boolean(next.costBreakdownSnapshot && (next.totalTrueCost ?? 0) > 0);
+          if (!hasSnapshot && isOpenQueueStatusForCostRecalc(next.status)) {
+            const simInput = CostSavingCalculationService.buildTrueJobCostInputFromProfile(activeProfile, {
+              totalHours: next.laborHours !== undefined && next.laborHours > 0 ? next.laborHours : 1,
+              quantityPieces: Math.max(1, next.quantity || 1),
+              newPurchasePricePerPiece: unitPrice,
+              isScrapOrNonRegrindable: false,
+              overrides: next.costOverrides,
+              isEmergency: Boolean(next.isEmergency)
+            });
+            const simResult = CostSavingCalculationService.calculateTrueJobCostStepByStep(simInput);
+            const totalCost = simResult.step5GrandTotalJobCost;
             const netSaving = Math.max(0, Number((nextTotalNew - totalCost).toFixed(2)));
+            next.costProfileId = activeProfile.id;
+            next.costProfileName = activeProfile.name;
+            next.costBreakdownSnapshot = simResult;
             next.totalTrueCost = totalCost;
+            next.netSavingTHB = netSaving;
+            next.netSavingPct = Number(((netSaving / nextTotalNew) * 100).toFixed(2));
+            rowChanged = true;
+          } else if (next.totalTrueCost !== undefined && (next.netSavingTHB === undefined || next.netSavingTHB <= 0)) {
+            const netSaving = Math.max(0, Number((nextTotalNew - next.totalTrueCost).toFixed(2)));
             next.netSavingTHB = netSaving;
             next.netSavingPct = Number(((netSaving / nextTotalNew) * 100).toFixed(2));
             rowChanged = true;
@@ -726,15 +743,32 @@ class RegrindService {
         })
       : null;
 
+    const activeProfile = costSavingService.getActiveTrueCostProfile();
+    const fallbackBreakdown = !isTicketScrap && !ticket.costBreakdownSnapshot
+      ? CostSavingCalculationService.calculateTrueJobCostStepByStep(
+          CostSavingCalculationService.buildTrueJobCostInputFromProfile(activeProfile, {
+            totalHours: ticket.laborHours !== undefined && ticket.laborHours > 0 ? ticket.laborHours : 1,
+            quantityPieces: qty,
+            newPurchasePricePerPiece: calcNewPrice,
+            isScrapOrNonRegrindable: false,
+            overrides: ticket.costOverrides,
+            isEmergency: Boolean(ticket.isEmergency)
+          })
+        )
+      : undefined;
+    const effectiveBreakdown = isTicketScrap ? undefined : (ticket.costBreakdownSnapshot || fallbackBreakdown);
+
     const calcLaborMinutes = isTicketScrap ? 0 : Math.round((ticket.laborHours !== undefined ? ticket.laborHours : 1) * 60);
-    const calcLaborCost = isTicketScrap ? 0 : Math.round((calcLaborMinutes / 60) * 180);
+    const calcLaborCost = isTicketScrap ? 0 : (effectiveBreakdown?.step2TotalLaborCost ?? 0);
     const calcSpareCost = isTicketScrap ? 0 : (ticket.sparePartsCost || 0);
-    const calcTotalCost = isTicketScrap ? 0 : (ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (calcLaborCost + calcSpareCost));
+    const calcTotalCost = isTicketScrap
+      ? 0
+      : (ticket.totalTrueCost !== undefined ? ticket.totalTrueCost : (effectiveBreakdown?.step5GrandTotalJobCost ?? 0));
     const calcNetSaving = isTicketScrap
       ? 0
       : (ticket.netSavingTHB !== undefined
           ? ticket.netSavingTHB
-          : (calcTotalNewPrice > 0 ? Math.max(0, calcTotalNewPrice - calcTotalCost) : 0));
+          : (calcTotalNewPrice > 0 ? Math.max(0, Number((calcTotalNewPrice - calcTotalCost).toFixed(2))) : 0));
     const calcSavingPercent = isTicketScrap
       ? '0%'
       : (calcTotalNewPrice > 0 ? `${((calcNetSaving / calcTotalNewPrice) * 100).toFixed(1)}%` : '0%');
@@ -838,10 +872,24 @@ class RegrindService {
       defectReason: ticket.defectReason || 'NORMAL_WEAR',
       laborTimeMinutes: calcLaborMinutes,
       laborHours: isTicketScrap ? 0 : (ticket.laborHours ?? 1),
+      setupLaborHours: isTicketScrap ? 0 : effectiveBreakdown?.effectiveSetupHours,
+      directLaborHours: isTicketScrap ? 0 : effectiveBreakdown?.effectiveDirectHours,
       laborCostThb: calcLaborCost,
       newPartPriceThb: calcNewPrice,
       newPartPriceTotal: calcTotalNewPrice,
       totalTrueCost: calcTotalCost,
+      unitTrueCost: isTicketScrap ? 0 : (effectiveBreakdown?.step5CostPerPiece ?? Number((calcTotalCost / qty).toFixed(2))),
+      wheelWearCost: isTicketScrap ? 0 : effectiveBreakdown?.step3WheelWearCost,
+      dressingToolCost: isTicketScrap ? 0 : effectiveBreakdown?.step3DressingToolCost,
+      sundriesCost: isTicketScrap ? 0 : effectiveBreakdown?.step3SundriesCost,
+      coolantCost: isTicketScrap ? 0 : effectiveBreakdown?.step3CoolantCost,
+      qcInspectionHours: isTicketScrap ? 0 : effectiveBreakdown?.effectiveQcHours,
+      qcHourlyRate: isTicketScrap ? 0 : activeProfile.qcHourlyRate,
+      overheadCost: isTicketScrap ? 0 : effectiveBreakdown?.step4OverheadCost,
+      costProfileId: isTicketScrap ? undefined : (ticket.costProfileId || activeProfile.id),
+      costProfileName: isTicketScrap ? undefined : (ticket.costProfileName || activeProfile.name),
+      costOverrides: isTicketScrap ? undefined : ticket.costOverrides,
+      costBreakdownSnapshot: isTicketScrap ? undefined : effectiveBreakdown,
       sparePartsCost: calcSpareCost,
       sparePartsUsed: isTicketScrap ? '' : (ticket.sparePartsUsed || ''),
       netSavingThb: calcNetSaving,
@@ -1019,6 +1067,16 @@ class RegrindService {
             a.newPartPriceThb !== b.newPartPriceThb ||
             a.newPartPriceTotal !== b.newPartPriceTotal ||
             a.totalTrueCost !== b.totalTrueCost ||
+            a.unitTrueCost !== b.unitTrueCost ||
+            a.laborCostThb !== b.laborCostThb ||
+            a.costProfileId !== b.costProfileId ||
+            a.costProfileName !== b.costProfileName ||
+            a.wheelWearCost !== b.wheelWearCost ||
+            a.dressingToolCost !== b.dressingToolCost ||
+            a.sundriesCost !== b.sundriesCost ||
+            a.coolantCost !== b.coolantCost ||
+            a.qcInspectionHours !== b.qcInspectionHours ||
+            a.overheadCost !== b.overheadCost ||
             a.netSavingTHB !== b.netSavingTHB ||
             a.netSavingThb !== b.netSavingThb ||
             a.netSavingPct !== b.netSavingPct ||
@@ -1038,6 +1096,91 @@ class RegrindService {
     } catch (err) {
       console.warn('Failed to reconcile queue tickets with Master Logs:', err);
     }
+  }
+
+  /**
+   * Recalculate True Cost snapshots on ALL OPEN queue tickets (PENDING, IN_PROCESS, PAUSED, POSTPONED, READY)
+   * using the given (or currently active) TrueCostFactorProfile, preserving each ticket's per-job overrides.
+   * Closed/historical jobs (COMPLETED, SCRAP, CANCELLED) remain locked at their historical snapshot.
+   */
+  public recalculateOpenQueueTicketsWithProfile(
+    profileOverride?: TrueCostFactorProfile
+  ): { updatedCount: number; totalOpenCount: number; oldTotalCost: number; newTotalCost: number; deltaCost: number } {
+    const profile = profileOverride || costSavingService.getActiveTrueCostProfile();
+    const tickets = this.getQueueTickets();
+    let updatedCount = 0;
+    let totalOpenCount = 0;
+    let oldTotalCost = 0;
+    let newTotalCost = 0;
+    const now = new Date().toISOString();
+
+    const nextTickets = tickets.map(ticket => {
+      if (ticket.isScrapped || !isOpenQueueStatusForCostRecalc(ticket.status)) {
+        return ticket;
+      }
+
+      totalOpenCount++;
+      const qty = Math.max(1, ticket.quantity || 1);
+      const unitNewPrice = Math.max(0, ticket.newPartPricePerUnit || 0);
+      const totalNewPrice = ticket.newPartPriceTotal && ticket.newPartPriceTotal > 0
+        ? ticket.newPartPriceTotal
+        : Number((unitNewPrice * qty).toFixed(2));
+      const oldCost = Number((ticket.totalTrueCost ?? ticket.costBreakdownSnapshot?.step5GrandTotalJobCost ?? 0).toFixed(2));
+
+      const simInput = CostSavingCalculationService.buildTrueJobCostInputFromProfile(profile, {
+        totalHours: ticket.laborHours !== undefined && ticket.laborHours > 0 ? ticket.laborHours : 1,
+        quantityPieces: qty,
+        newPurchasePricePerPiece: unitNewPrice,
+        isScrapOrNonRegrindable: false,
+        overrides: ticket.costOverrides,
+        isEmergency: Boolean(ticket.isEmergency)
+      });
+      const simResult = CostSavingCalculationService.calculateTrueJobCostStepByStep(simInput);
+      const nextCost = simResult.step5GrandTotalJobCost;
+      const nextNetSaving = totalNewPrice > 0 ? Math.max(0, Number((totalNewPrice - nextCost).toFixed(2))) : 0;
+      const nextNetSavingPct = totalNewPrice > 0 ? Number(((nextNetSaving / totalNewPrice) * 100).toFixed(2)) : 0;
+
+      oldTotalCost += oldCost;
+      newTotalCost += nextCost;
+
+      const changed =
+        Math.abs(nextCost - oldCost) >= 0.01 ||
+        ticket.costProfileId !== profile.id ||
+        ticket.costProfileName !== profile.name ||
+        !ticket.costBreakdownSnapshot ||
+        ticket.costBreakdownSnapshot.step2TotalLaborCost !== simResult.step2TotalLaborCost ||
+        ticket.costBreakdownSnapshot.step1TotalMachineAndPower !== simResult.step1TotalMachineAndPower ||
+        ticket.costBreakdownSnapshot.step3TotalConsumables !== simResult.step3TotalConsumables ||
+        ticket.costBreakdownSnapshot.step4TotalQcAndOverhead !== simResult.step4TotalQcAndOverhead;
+
+      if (!changed) return ticket;
+      updatedCount++;
+      return {
+        ...ticket,
+        costProfileId: profile.id,
+        costProfileName: profile.name,
+        costBreakdownSnapshot: simResult,
+        totalTrueCost: nextCost,
+        netSavingTHB: nextNetSaving,
+        netSavingPct: nextNetSavingPct,
+        updatedAt: now
+      };
+    });
+
+    if (updatedCount > 0) {
+      this.saveQueueTickets(nextTickets);
+      this.syncAllQueueTicketsToMasterLogs();
+    }
+
+    oldTotalCost = Number(oldTotalCost.toFixed(2));
+    newTotalCost = Number(newTotalCost.toFixed(2));
+    return {
+      updatedCount,
+      totalOpenCount,
+      oldTotalCost,
+      newTotalCost,
+      deltaCost: Number((newTotalCost - oldTotalCost).toFixed(2))
+    };
   }
 
   // Update an existing Queue Ticket (Normal or Emergency) with full details
@@ -1990,6 +2133,10 @@ class RegrindService {
       remainingLifePctBeforeScrap: data.remainingLifePctBeforeScrap,
       shotLifeMillion: data.shotLifeMillion,
       supplier: data.supplier,
+      costProfileId: isInitialScrap ? undefined : data.costProfileId,
+      costProfileName: isInitialScrap ? undefined : data.costProfileName,
+      costOverrides: isInitialScrap ? undefined : data.costOverrides,
+      costBreakdownSnapshot: isInitialScrap ? undefined : data.costBreakdownSnapshot,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

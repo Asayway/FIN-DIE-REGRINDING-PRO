@@ -835,7 +835,7 @@ export const DEFAULT_PLC_CONFIG: PLCConfig = {
   retryIntervalMs: 2000,
   maxRetry: 5,
   heartbeatIntervalMs: 5000,
-  apiToken: 'jwt_edge_gateway_token_prod_sec_v1',
+  apiToken: '',
   mqttBrokerUrl: 'mqtt://192.168.10.201:1883',
   mqttClientId: 'findie_shot_monitor_sub_01',
   mqttTopicPrefix: 'factory/finpress/telemetry',

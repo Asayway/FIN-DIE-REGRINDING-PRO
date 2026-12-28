@@ -659,6 +659,10 @@ export interface RegrindingRecord {
   qcInspectionHours?: number;
   qcHourlyRate?: number;
   overheadCost?: number;
+  costProfileId?: string;
+  costProfileName?: string;
+  costOverrides?: import('./costSaving').JobCostOverrides;
+  costBreakdownSnapshot?: import('./costSaving').TrueJobCostSimulationResult;
   sparePartsUsed?: string; // Spare parts / shims replaced or consumed
   sparePartsCost?: number; // THB cost of spare parts
   performedBy?: string;

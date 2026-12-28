@@ -23,10 +23,12 @@ import {
   Calculator,
   HelpCircle,
   BookOpen,
-  Lock
+  Lock,
+  RotateCcw
 } from 'lucide-react';
 import { ProductionLineId, LINE_INFO_MAP, RegrindMasterStandard } from '../../types';
 import { RegrindWorkTicket, DefectReasonCode } from '../../types/regrind';
+import { JobCostOverrides, OvertimeMultiplierType, TechnicianSkillGrade, TrueCostFactorProfile } from '../../types/costSaving';
 import { LineFilteredPartCombobox, FilteredLinePartItem, getFilteredPartsForLine } from '../common/LineFilteredPartCombobox';
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
@@ -100,6 +102,21 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
   // Unified Mode: Normal vs Urgent/Emergency #1
   const [isEmergency, setIsEmergency] = useState<boolean>(initialIsEmergency);
   const [executionMode, setExecutionMode] = useState<'QUEUE_TICKET' | 'START_NOW' | 'SCRAP_NOW'>('QUEUE_TICKET');
+
+  // Persisted Active True Cost Profile & Per-Job Overrides
+  const [activeCostProfile, setActiveCostProfile] = useState<TrueCostFactorProfile>(() =>
+    costSavingService.getActiveTrueCostProfile()
+  );
+  const [costOverrides, setCostOverrides] = useState<JobCostOverrides>({});
+
+  useEffect(() => {
+    const syncProfile = () => {
+      setActiveCostProfile(costSavingService.getActiveTrueCostProfile());
+    };
+    syncProfile();
+    const unsub = costSavingService.subscribe(syncProfile);
+    return () => unsub();
+  }, []);
 
   // Core Fields (key required inputs start blank/unconfirmed on generic new job)
   const [scheduledDate, setScheduledDate] = useState<string>(initialDateStr || todayStr);
@@ -361,6 +378,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       setLaborTimeUnit('HOURS');
       setSparePartsUsed(existingTicket.sparePartsUsed || '');
       setSparePartsCost(existingTicket.sparePartsCost || 0);
+      setCostOverrides(existingTicket.costOverrides ? { ...existingTicket.costOverrides } : {});
       setPreemptActiveJob(true);
       setShiftHours(2);
     } else {
@@ -396,6 +414,7 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       setLaborTimeUnit('HOURS');
       setSparePartsUsed('');
       setSparePartsCost(0);
+      setCostOverrides({});
       setPreemptActiveJob(true);
       setShiftHours(2);
       setRegrindCountBefore(0);
@@ -678,43 +697,51 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
     ? 0
     : Number((Math.min(dimRemainingRatio, cycleRemainingRatio) * 100).toFixed(1));
 
-  // Live 5-Step True Cost & Savings Engine (automatically zeroes out repair & saving in SCRAP mode)
+  const hasJobCostOverrides = Boolean(
+    costOverrides.overtimeCondition !== undefined ||
+    costOverrides.skillGrade !== undefined ||
+    costOverrides.setupLaborHours !== undefined ||
+    costOverrides.qcInspectionHours !== undefined
+  );
+
+  const isCompletedSnapshotLocked = Boolean(
+    existingTicket &&
+    existingTicket.status === 'COMPLETED' &&
+    existingTicket.costBreakdownSnapshot &&
+    Math.abs((laborHours > 0 ? laborHours : 1.0) - (existingTicket.laborHours ?? 1.0)) < 1e-4 &&
+    Math.max(1, quantity || 1) === Math.max(1, existingTicket.quantity || 1) &&
+    JSON.stringify(costOverrides || {}) === JSON.stringify(existingTicket.costOverrides || {})
+  );
+
+  // Live 5-Step True Cost & Savings Engine driven by Active Persisted Profile + Per-Job Overrides
+  // (or locked historical snapshot for unmodified COMPLETED jobs)
   const liveCostResult = useMemo(() => {
+    if (isCompletedSnapshotLocked && existingTicket?.costBreakdownSnapshot && !isScrapCostMode) {
+      return existingTicket.costBreakdownSnapshot;
+    }
     const unitPrice = selectedPartCostMaster.newPurchasePrice || 0;
     const calcHours = laborHours > 0 ? laborHours : 1.0;
     const calcQty = Math.max(1, quantity || 1);
-    return CostSavingCalculationService.calculateTrueJobCostStepByStep({
-      machineAssetValueThb: 2400000,
-      usefulLifeHours: 20000,
-      maintenanceReservePerHour: 35,
-      ratedPowerKw: 15.0,
-      loadFactorPercent: 75,
-      electricityPricePerKwh: 4.50,
-      machineRunningHours: calcHours,
-
-      baseLaborRatePerHour: 85,
-      skillGrade: 'GRADE_A', // Senior (+50 THB/hr)
-      overtimeCondition: isEmergency ? 'OT_1_5X' : 'NORMAL',
-      setupLaborHours: calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35,
-      directLaborHours: Number(
-        Math.max(0, calcHours - (calcHours < 0.35 ? Number((calcHours * 0.3).toFixed(2)) : 0.35)).toFixed(2)
-      ),
-      includesLaborInMachineRate: false,
-
-      wheelWearCostPerJob: 25,
-      dressingToolWearCost: 10,
-      consumableSundriesCost: 12.39,
-      coolantCostPerJob: 10,
-
-      qcInspectionHours: 0.25,
-      qcHourlyRate: 120,
-      shopfloorOverheadFixedThb: 50,
-
+    const simInput = CostSavingCalculationService.buildTrueJobCostInputFromProfile(activeCostProfile, {
+      totalHours: calcHours,
       quantityPieces: calcQty,
       newPurchasePricePerPiece: unitPrice,
-      isScrapOrNonRegrindable: isScrapCostMode
+      isScrapOrNonRegrindable: isScrapCostMode,
+      overrides: costOverrides,
+      isEmergency
     });
-  }, [laborHours, quantity, selectedPartCostMaster, isEmergency, isScrapCostMode]);
+    return CostSavingCalculationService.calculateTrueJobCostStepByStep(simInput);
+  }, [
+    isCompletedSnapshotLocked,
+    existingTicket,
+    activeCostProfile,
+    costOverrides,
+    laborHours,
+    quantity,
+    selectedPartCostMaster,
+    isEmergency,
+    isScrapCostMode
+  ]);
 
   // ISO / MRO Global Standard Scrap & Replacement Valuation
   const scrapValuation = useMemo(() => {
@@ -863,6 +890,10 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
         totalTrueCost,
         netSavingTHB: netSaving,
         netSavingPct,
+        costProfileId: isScrap ? undefined : (isCompletedSnapshotLocked ? existingTicket.costProfileId : activeCostProfile.id),
+        costProfileName: isScrap ? undefined : (isCompletedSnapshotLocked ? existingTicket.costProfileName : activeCostProfile.name),
+        costOverrides: isScrap ? undefined : (hasJobCostOverrides ? costOverrides : undefined),
+        costBreakdownSnapshot: isScrap ? undefined : liveCostResult,
         replacementCostThb: isScrap ? scrapValuation.replacementCostThb : undefined,
         prematureScrapLossThb: isScrap ? scrapValuation.prematureScrapLossThb : undefined,
         scrapClassification: isScrap ? scrapValuation.scrapClassification : undefined,
@@ -929,6 +960,10 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
       totalTrueCost,
       netSavingTHB: netSaving,
       netSavingPct,
+      costProfileId: isScrap ? undefined : activeCostProfile.id,
+      costProfileName: isScrap ? undefined : activeCostProfile.name,
+      costOverrides: isScrap ? undefined : (hasJobCostOverrides ? costOverrides : undefined),
+      costBreakdownSnapshot: isScrap ? undefined : liveCostResult,
       replacementCostThb: isScrap ? scrapValuation.replacementCostThb : undefined,
       prematureScrapLossThb: isScrap ? scrapValuation.prematureScrapLossThb : undefined,
       scrapClassification: isScrap ? scrapValuation.scrapClassification : undefined,
@@ -2068,6 +2103,130 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                   </div>
                 )}
 
+                {/* Per-Job Cost Factor Override Strip (hidden in Scrap mode) */}
+                {!isScrapCostMode && (
+                  <div className="pt-1.5 border-t border-white/10 space-y-1.5 text-[10.5px] font-mono">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-300 font-bold">
+                          {isEnglish ? 'Cost Profile:' : 'โปรไฟล์ต้นทุน:'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold">
+                          {activeCostProfile.name}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${
+                          hasJobCostOverrides
+                            ? 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        }`}>
+                          {hasJobCostOverrides
+                            ? (isEnglish ? 'Custom Job Override' : 'ปรับเฉพาะใบงาน')
+                            : (isEnglish ? 'Using Default' : 'ตามค่ากลาง')}
+                        </span>
+                      </div>
+
+                      {hasJobCostOverrides && (
+                        <button
+                          type="button"
+                          onClick={() => setCostOverrides({})}
+                          className="text-[10px] text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{isEnglish ? 'Reset to default' : 'กลับใช้ค่ากลาง'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      <div>
+                        <label className="text-[9.5px] text-slate-400 block mb-0.5">
+                          {isEnglish ? 'OT Rate' : 'ล่วงเวลา'}
+                        </label>
+                        <select
+                          value={costOverrides.overtimeCondition ?? activeCostProfile.overtimeCondition}
+                          onChange={e => {
+                            const val = e.target.value as OvertimeMultiplierType;
+                            setCostOverrides(prev => ({
+                              ...prev,
+                              overtimeCondition: val === activeCostProfile.overtimeCondition ? undefined : val
+                            }));
+                          }}
+                          className="w-full px-1.5 py-1 bg-slate-950 border border-purple-500/35 rounded text-[10.5px] text-purple-200 font-bold focus:outline-none cursor-pointer"
+                        >
+                          <option value="NORMAL">{isEnglish ? '1.0x Normal' : '1.0x ปกติ'}</option>
+                          <option value="OT_1_5X">{isEnglish ? '1.5x Weekday' : '1.5x ธรรมดา'}</option>
+                          <option value="OT_2_0X">{isEnglish ? '2.0x Holiday' : '2.0x หยุด'}</option>
+                          <option value="OT_3_0X">{isEnglish ? '3.0x Special' : '3.0x พิเศษ'}</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[9.5px] text-slate-400 block mb-0.5">
+                          {isEnglish ? 'Skill Grade' : 'ระดับช่าง'}
+                        </label>
+                        <select
+                          value={costOverrides.skillGrade ?? activeCostProfile.skillGrade}
+                          onChange={e => {
+                            const val = e.target.value as TechnicianSkillGrade;
+                            setCostOverrides(prev => ({
+                              ...prev,
+                              skillGrade: val === activeCostProfile.skillGrade ? undefined : val
+                            }));
+                          }}
+                          className="w-full px-1.5 py-1 bg-slate-950 border border-purple-500/35 rounded text-[10.5px] text-purple-200 font-bold focus:outline-none cursor-pointer"
+                        >
+                          <option value="GRADE_C">Junior (+฿{activeCostProfile.skillAllowances.GRADE_C})</option>
+                          <option value="GRADE_B">Standard (+฿{activeCostProfile.skillAllowances.GRADE_B})</option>
+                          <option value="GRADE_A">Senior (+฿{activeCostProfile.skillAllowances.GRADE_A})</option>
+                          <option value="GRADE_S">Master (+฿{activeCostProfile.skillAllowances.GRADE_S})</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[9.5px] text-slate-400 block mb-0.5">
+                          {isEnglish ? 'Setup (hr)' : 'ตั้งเครื่อง (ชม.)'}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          value={costOverrides.setupLaborHours ?? activeCostProfile.setupLaborHours}
+                          onChange={e => {
+                            const raw = parseFloat(e.target.value);
+                            const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                            setCostOverrides(prev => ({
+                              ...prev,
+                              setupLaborHours: Math.abs(val - activeCostProfile.setupLaborHours) < 1e-4 ? undefined : val
+                            }));
+                          }}
+                          className="w-full px-1.5 py-1 bg-slate-950 border border-cyan-500/35 rounded text-[10.5px] text-cyan-200 font-bold focus:outline-none tabular-nums"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[9.5px] text-slate-400 block mb-0.5">
+                          {isEnglish ? 'QC Time (hr)' : 'ตรวจ QC (ชม.)'}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          value={costOverrides.qcInspectionHours ?? activeCostProfile.qcInspectionHours}
+                          onChange={e => {
+                            const raw = parseFloat(e.target.value);
+                            const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                            setCostOverrides(prev => ({
+                              ...prev,
+                              qcInspectionHours: Math.abs(val - activeCostProfile.qcInspectionHours) < 1e-4 ? undefined : val
+                            }));
+                          }}
+                          className="w-full px-1.5 py-1 bg-slate-950 border border-blue-500/35 rounded text-[10.5px] text-blue-200 font-bold focus:outline-none tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Collapsible Breakdown Table (5-Step Grinding Cost OR 4-Step Scrap Valuation) */}
                 <div className="pt-1 border-t border-white/10">
                   <button
@@ -2143,43 +2302,84 @@ export const UnifiedRegrindJobModal: React.FC<UnifiedRegrindJobModalProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-2 bg-slate-950 p-2 rounded-xl border border-cyan-500/30 font-mono text-[10.5px] space-y-1.5 animate-fadeIn">
+                      <div className="mt-2 bg-slate-950 p-2.5 rounded-xl border border-cyan-500/30 font-mono text-[10.5px] space-y-2 animate-fadeIn tabular-nums">
                         <div className="grid grid-cols-12 gap-1 text-slate-400 font-bold border-b border-white/10 pb-1">
-                          <span className="col-span-8">{isEnglish ? 'Cost Calculation Step' : 'ขั้นตอนคำนวณต้นทุน'}</span>
-                          <span className="col-span-4 text-right">{isEnglish ? 'Amount (THB)' : 'จำนวนเงิน (THB)'}</span>
+                          <span className="col-span-8">{isEnglish ? 'Cost Calculation Step' : 'รายการคำนวณต้นทุนจริง'}</span>
+                          <span className="col-span-4 text-right">{isEnglish ? 'Amount (THB)' : 'จำนวนเงิน (฿)'}</span>
                         </div>
 
-                        <div className="grid grid-cols-12 gap-1 text-slate-300">
-                          <span className="col-span-8 truncate">
-                            {isEnglish ? `Step 1: Machine & Power (${laborHours} hr)` : `Step 1: เครื่องจักร & ไฟฟ้า (${laborHours} ชม.)`}
+                        <div className="space-y-0.5">
+                          <div className="grid grid-cols-12 gap-1 text-cyan-300 font-bold">
+                            <span className="col-span-8">
+                              {isEnglish
+                                ? `1. Machine & Power (${liveCostResult.effectiveMachineHours ?? laborHours} hr × ฿${liveCostResult.totalMachineRatePerHour})`
+                                : `1. เครื่องจักร & ไฟฟ้า (${liveCostResult.effectiveMachineHours ?? laborHours} ชม. × ฿${liveCostResult.totalMachineRatePerHour})`}
+                            </span>
+                            <span className="col-span-4 text-right">฿{liveCostResult.step1TotalMachineAndPower.toLocaleString()}</span>
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 pl-2">
+                            {isEnglish
+                              ? `Depr ฿${liveCostResult.step1MachineDepreciationCost} + Power ฿${liveCostResult.step1ElectricityCost} + PM ฿${liveCostResult.step1MaintenanceCost}`
+                              : `เสื่อม ฿${liveCostResult.step1MachineDepreciationCost} + ไฟ ฿${liveCostResult.step1ElectricityCost} + บำรุง ฿${liveCostResult.step1MaintenanceCost}`}
+                          </div>
+                        </div>
+
+                        <div className="space-y-0.5">
+                          <div className="grid grid-cols-12 gap-1 text-purple-300 font-bold">
+                            <span className="col-span-8">
+                              {isEnglish
+                                ? `2. Labor, OT ${liveCostResult.otMultiplier}x & Skill (฿${liveCostResult.effectiveOtRatePerHour}/hr)`
+                                : `2. ค่าแรงช่าง, OT ${liveCostResult.otMultiplier}x & สกิล (฿${liveCostResult.effectiveOtRatePerHour}/ชม.)`}
+                            </span>
+                            <span className="col-span-4 text-right">฿{liveCostResult.step2TotalLaborCost.toLocaleString()}</span>
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 pl-2">
+                            {isEnglish
+                              ? `Setup ${liveCostResult.effectiveSetupHours ?? 0}h (฿${liveCostResult.step2SetupLaborCost}) + Direct ${liveCostResult.effectiveDirectHours ?? 0}h (฿${liveCostResult.step2DirectLaborCost})${liveCostResult.laborDoubleCountingPrevented ? ' [Included in machine]' : ''}`
+                              : `ตั้งเครื่อง ${liveCostResult.effectiveSetupHours ?? 0} ชม. (฿${liveCostResult.step2SetupLaborCost}) + เจียร ${liveCostResult.effectiveDirectHours ?? 0} ชม. (฿${liveCostResult.step2DirectLaborCost})${liveCostResult.laborDoubleCountingPrevented ? ' [รวมในค่าเครื่องแล้ว]' : ''}`}
+                          </div>
+                        </div>
+
+                        <div className="space-y-0.5">
+                          <div className="grid grid-cols-12 gap-1 text-amber-300 font-bold">
+                            <span className="col-span-8">
+                              {isEnglish ? '3. Wheel & Consumables (Batch)' : '3. หินเจียร & ของใช้ (เหมา/งาน)'}
+                            </span>
+                            <span className="col-span-4 text-right">฿{liveCostResult.step3TotalConsumables.toLocaleString()}</span>
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 pl-2">
+                            {isEnglish
+                              ? `CBN ฿${liveCostResult.step3WheelWearCost} + Dresser ฿${liveCostResult.step3DressingToolCost} + Sundries ฿${liveCostResult.step3SundriesCost} + Coolant ฿${liveCostResult.step3CoolantCost}`
+                              : `หิน ฿${liveCostResult.step3WheelWearCost} + กรีดเพชร ฿${liveCostResult.step3DressingToolCost} + ของใช้ ฿${liveCostResult.step3SundriesCost} + หล่อเย็น ฿${liveCostResult.step3CoolantCost}`}
+                          </div>
+                        </div>
+
+                        <div className="space-y-0.5">
+                          <div className="grid grid-cols-12 gap-1 text-blue-300 font-bold">
+                            <span className="col-span-8">
+                              {isEnglish ? '4. QC & Workshop Overhead (Batch)' : '4. ตรวจ QC & ส่วนกลาง (เหมา/งาน)'}
+                            </span>
+                            <span className="col-span-4 text-right">฿{liveCostResult.step4TotalQcAndOverhead.toLocaleString()}</span>
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 pl-2">
+                            {isEnglish
+                              ? `QC ${liveCostResult.effectiveQcHours ?? 0}h (฿${liveCostResult.step4QcCost}) + Overhead ฿${liveCostResult.step4OverheadCost}`
+                              : `QC ${liveCostResult.effectiveQcHours ?? 0} ชม. (฿${liveCostResult.step4QcCost}) + ส่วนกลาง ฿${liveCostResult.step4OverheadCost}`}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-1 text-white font-bold pt-1.5 border-t border-white/10">
+                          <span className="col-span-8">
+                            {isEnglish ? '5. Grand Total True Cost' : '5. รวมต้นทุนเจียรจริงสุทธิ'}
                           </span>
-                          <span className="col-span-4 text-right text-cyan-300 font-bold">฿{liveCostResult.step1TotalMachineAndPower.toLocaleString()}</span>
-                        </div>
-
-                        <div className="grid grid-cols-12 gap-1 text-slate-300">
-                          <span className="col-span-8 truncate">
-                            {isEnglish ? 'Step 2: Operator Labor, OT & Skill' : 'Step 2: ค่าแรงช่าง, OT & ค่าสกิล'}
+                          <span className="col-span-4 text-right text-emerald-400 font-black">
+                            ฿{liveCostResult.step5GrandTotalJobCost.toLocaleString()}
                           </span>
-                          <span className="col-span-4 text-right text-purple-300 font-bold">฿{liveCostResult.step2TotalLaborCost.toLocaleString()}</span>
                         </div>
-
-                        <div className="grid grid-cols-12 gap-1 text-slate-300">
-                          <span className="col-span-8 truncate">
-                            {isEnglish ? 'Step 3: CBN Wheel & Consumables' : 'Step 3: หินเจียร & วัสดุสิ้นเปลือง'}
-                          </span>
-                          <span className="col-span-4 text-right text-amber-300 font-bold">฿{liveCostResult.step3TotalConsumables.toLocaleString()}</span>
-                        </div>
-
-                        <div className="grid grid-cols-12 gap-1 text-slate-300">
-                          <span className="col-span-8 truncate">
-                            {isEnglish ? 'Step 4: QC & Workshop Utilities' : 'Step 4: ตรวจ QC & ส่วนกลางโรงซ่อม'}
-                          </span>
-                          <span className="col-span-4 text-right text-blue-300 font-bold">฿{liveCostResult.step4TotalQcAndOverhead.toLocaleString()}</span>
-                        </div>
-
-                        <div className="grid grid-cols-12 gap-1 text-white font-bold pt-1 border-t border-white/10">
-                          <span className="col-span-8">{isEnglish ? 'Total True Regrind Cost' : 'รวมต้นทุนเจียรจริงสุทธิ'}</span>
-                          <span className="col-span-4 text-right text-emerald-400 font-black">฿{liveCostResult.step5GrandTotalJobCost.toLocaleString()}</span>
+                        <div className="text-[9.5px] text-emerald-300/80 text-right">
+                          {isEnglish
+                            ? `Unit cost: ฿${liveCostResult.step5CostPerPiece.toLocaleString()} / pc`
+                            : `เฉลี่ยต่อชิ้น: ฿${liveCostResult.step5CostPerPiece.toLocaleString()} / ชิ้น`}
                         </div>
                       </div>
                     )

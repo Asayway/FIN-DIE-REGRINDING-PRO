@@ -14,6 +14,7 @@ import {
 import { RegrindWorkTicket, DEFECT_REASON_LABELS } from '../../types/regrind';
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
+import { costSavingService } from '../../services/costSavingService';
 import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
 import { findMatchingPartMaster, formatMillionShotsLabel, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { getUnifiedStatusMeta } from '../../utils/statusHelper';
@@ -203,7 +204,20 @@ export const QueueTicketDetailModal: React.FC<QueueTicketDetailModalProps> = ({
     ? 0
     : ticket.totalTrueCost !== undefined
     ? ticket.totalTrueCost
-    : (ticket.laborHours ? Math.round(ticket.laborHours * 180 + 320) : 0);
+    : ticket.costBreakdownSnapshot?.step5GrandTotalJobCost !== undefined
+    ? ticket.costBreakdownSnapshot.step5GrandTotalJobCost
+    : CostSavingCalculationService.calculateTrueJobCostStepByStep(
+        CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+          costSavingService.getActiveTrueCostProfile(),
+          {
+            totalHours: ticket.laborHours !== undefined && ticket.laborHours > 0 ? ticket.laborHours : 1,
+            quantityPieces: qty,
+            newPurchasePricePerPiece: unitThb,
+            overrides: ticket.costOverrides,
+            isEmergency: Boolean(ticket.isEmergency)
+          }
+        )
+      ).step5GrandTotalJobCost;
   const netSaving = isScrapTicket
     ? 0
     : (totalNewThb > 0 ? Number((totalNewThb - trueCost).toFixed(2)) : 0);

@@ -199,6 +199,12 @@ export interface RegrindWorkTicket {
   shotLifeMillion?: number;
   supplier?: string;
 
+  // True Cost Profile & Per-Job Override Snapshot
+  costProfileId?: string;
+  costProfileName?: string;
+  costOverrides?: import('./costSaving').JobCostOverrides;
+  costBreakdownSnapshot?: import('./costSaving').TrueJobCostSimulationResult;
+
   remarks?: string;
   createdAt: string;
   updatedAt: string;

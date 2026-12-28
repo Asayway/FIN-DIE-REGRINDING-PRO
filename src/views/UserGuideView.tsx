@@ -27,6 +27,7 @@ import {
   Zap
 } from 'lucide-react';
 import { useLanguage } from '../i18n';
+import { RoiGuideSimulatorSection } from '../components/userGuide/RoiGuideSimulatorSection';
 
 interface UserGuideViewProps {
   onNavigate?: (route: string) => void;
@@ -1726,54 +1727,71 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({ onNavigate }) => {
       {/* TAB 4: APP MODULES & FORMULAS QUICK REFERENCE                       */}
       {/* =================================================================== */}
       {activeTab === 'modules' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {appModules.map(mod => {
-            const Icon = mod.icon;
-            return (
-              <div
-                key={mod.route}
-                className="p-4 rounded-2xl bg-[#0c1018]/95 border border-white/10 flex flex-col justify-between space-y-3"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
-                        <Icon className="w-4 h-4" />
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {appModules.map(mod => {
+              const Icon = mod.icon;
+              return (
+                <div
+                  key={mod.route}
+                  className="p-4 rounded-2xl bg-[#0c1018]/95 border border-white/10 flex flex-col justify-between space-y-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <h3 className="text-sm font-bold text-white">
+                          {isEn ? mod.titleEn : mod.titleTh}
+                        </h3>
                       </div>
-                      <h3 className="text-sm font-bold text-white">
-                        {isEn ? mod.titleEn : mod.titleTh}
-                      </h3>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {mod.route === 'cost-saving-management' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              document.getElementById('roi-guide-calculator')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-xs font-semibold text-purple-200 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {isEn ? 'ROI Simulator ↓' : 'คำนวณ ROI ↓'}
+                          </button>
+                        )}
+                        {onNavigate && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(mod.route)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-cyan-300 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <span>{isEn ? 'Open' : 'เปิดหน้านี้'}</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {onNavigate && (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate(mod.route)}
-                        className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-cyan-300 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <span>{isEn ? 'Open' : 'เปิดหน้านี้'}</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    )}
+
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {isEn ? mod.purposeEn : mod.purposeTh}
+                    </p>
+
+                    <div className="p-2.5 rounded-lg bg-slate-950 border border-white/10 font-mono tabular-nums text-[11px] text-emerald-300">
+                      {mod.formula}
+                    </div>
                   </div>
 
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {isEn ? mod.purposeEn : mod.purposeTh}
-                  </p>
-
-                  <div className="p-2.5 rounded-lg bg-slate-950 border border-white/10 font-mono tabular-nums text-[11px] text-emerald-300">
-                    {mod.formula}
+                  <div className="pt-2 border-t border-white/10 text-[11px] text-slate-400 leading-relaxed">
+                    <strong className="text-amber-300">
+                      {isEn ? 'Tip: ' : 'เคล็ดลับ: '}
+                    </strong>
+                    {isEn ? mod.tipEn : mod.tipTh}
                   </div>
                 </div>
+              );
+            })}
+          </div>
 
-                <div className="pt-2 border-t border-white/10 text-[11px] text-slate-400 leading-relaxed">
-                  <strong className="text-amber-300">
-                    {isEn ? 'Tip: ' : 'เคล็ดลับ: '}
-                  </strong>
-                  {isEn ? mod.tipEn : mod.tipTh}
-                </div>
-              </div>
-            );
-          })}
+          <RoiGuideSimulatorSection onNavigate={onNavigate} />
         </div>
       )}
     </div>

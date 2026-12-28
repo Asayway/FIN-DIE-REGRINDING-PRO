@@ -60,7 +60,7 @@ export class LocalJsonDb {
     autoBackupMinutes?: number;
   }) {
     const rawDir = options?.dbDir || process.env.DB_DIR || 'data';
-    this.dbDir = path.resolve(process.cwd(), rawDir);
+    this.dbDir = path.isAbsolute(rawDir) ? path.normalize(rawDir) : path.resolve(process.cwd(), rawDir);
     this.dbFile = resolveConfinedPath(this.dbDir, 'findie-db.json');
     this.backupDir = resolveConfinedPath(this.dbDir, 'backups');
 
@@ -105,7 +105,7 @@ export class LocalJsonDb {
       return clean;
     }
     for (const [k, v] of Object.entries(rawData as Record<string, unknown>)) {
-      if (isSharedDbKey(k) && typeof v === 'string') {
+      if (Object.prototype.hasOwnProperty.call(rawData, k) && isSharedDbKey(k) && typeof v === 'string') {
         clean[k] = v;
       }
     }

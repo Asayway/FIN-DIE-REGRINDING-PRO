@@ -47,6 +47,13 @@ async function startServer() {
   const db = new LocalJsonDb({ dbDir: resolvedDbDir });
   const sseClients = new Set<SseClient>();
 
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+
   app.use(express.json({ limit: '50mb' }));
 
   const broadcastSse = (eventName: string, payload: unknown) => {
@@ -120,8 +127,8 @@ async function startServer() {
 
       const sanitizedUpdates: Record<string, string | null> = {};
       for (const [key, val] of Object.entries(rawUpdates as Record<string, unknown>)) {
-        if (!isSharedDbKey(key)) {
-          res.status(400).json({ error: `Unsupported storage key: ${key}` });
+        if (!Object.prototype.hasOwnProperty.call(rawUpdates, key) || !isSharedDbKey(key)) {
+          res.status(400).json({ error: 'Unsupported storage key in updates payload' });
           return;
         }
         if (val === null) {
@@ -134,8 +141,9 @@ async function startServer() {
         }
       }
 
-      const clientId = typeof (body as { clientId?: unknown }).clientId === 'string'
-        ? (body as { clientId: string }).clientId
+      const rawClientId = (body as { clientId?: unknown }).clientId;
+      const clientId = typeof rawClientId === 'string' && rawClientId.trim()
+        ? rawClientId.trim().slice(0, 80)
         : 'unknown';
       const ifEmpty = Boolean((body as { ifEmpty?: unknown }).ifEmpty);
 
@@ -159,9 +167,9 @@ async function startServer() {
         updatedAt: result.updatedAt,
         updatedKeys: result.updatedKeys
       });
-    } catch (err: any) {
+    } catch (err) {
       console.error('[API /api/db/kv] Error:', err);
-      res.status(500).json({ error: err?.message || 'Internal database write error' });
+      res.status(500).json({ error: 'Internal database write error' });
     }
   });
 
@@ -196,20 +204,23 @@ async function startServer() {
         stats: db.getDbStats(),
         backups: db.listBackupsSync()
       });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to read database status' });
+    } catch (err) {
+      console.error('[API /api/db/status] Error:', err);
+      res.status(500).json({ error: 'Failed to read database status' });
     }
   });
 
   // List available backup files
   app.get('/api/db/backups', (_req, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         backupDir: db.backupDir,
         backups: db.listBackupsSync()
       });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to list backups' });
+    } catch (err) {
+      console.error('[API /api/db/backups] Error:', err);
+      res.status(500).json({ error: 'Failed to list backups' });
     }
   });
 
@@ -220,22 +231,28 @@ async function startServer() {
       const pad = (n: number) => String(n).padStart(2, '0');
       const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
       const fileName = `findie-db-export-${stamp}.json`;
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(JSON.stringify(db.getFullFilePayload(), null, 2));
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to export database' });
+    } catch (err) {
+      console.error('[API /api/db/export] Error:', err);
+      res.status(500).json({ error: 'Failed to export database' });
     }
   });
 
   // Download a specific backup file safely
   app.get('/api/db/backups/:fileName/download', (req, res) => {
     try {
-      const fileName = typeof req.params.fileName === 'string' ? req.params.fileName.trim() : '';
+      const rawParam = req.params.fileName;
+      const fileName = typeof rawParam === 'string' ? rawParam.trim() : '';
       const safePath = db.resolveSafeBackupPath(fileName);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.download(safePath, path.basename(safePath));
-    } catch (err: any) {
-      res.status(400).json({ error: err?.message || 'Invalid backup file' });
+    } catch {
+      res.status(400).json({ error: 'Invalid or missing backup file' });
     }
   });
 
@@ -248,8 +265,9 @@ async function startServer() {
         backup,
         totalBackups: db.listBackupsSync().length
       });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Backup failed' });
+    } catch (err) {
+      console.error('[API /api/db/backup] Error:', err);
+      res.status(500).json({ error: 'Backup failed' });
     }
   });
 
@@ -317,6 +335,20 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found' });
   });
 
+  // Return JSON error instead of HTML stack traces for malformed API request bodies
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON payload' });
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      console.error('[API Error]', err);
+      res.status(500).json({ error: 'Internal server error' });
+      return;
+    }
+    next(err);
+  });
+
   // Vite development middleware or static production serving
   const isProduction = process.env.NODE_ENV === 'production' || isBundledDist;
   if (!isProduction) {
@@ -345,7 +377,11 @@ async function startServer() {
         }
       })
     );
-    app.get('*', (_req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.sendFile(indexHtmlPath);
     });
@@ -399,6 +435,7 @@ async function startServer() {
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGBREAK', () => shutdown('SIGBREAK'));
 }
 
 startServer().catch(err => {

@@ -45,11 +45,20 @@ import {
 } from '../../types/costSaving';
 import { regrindService } from '../../services/regrindService';
 import { storageService } from '../../services/storageService';
+import { costSavingService } from '../../services/costSavingService';
+import { CostSavingCalculationService } from '../../services/costSavingCalculationService';
 import { resolveUnifiedStatusKey, CanonicalStatusKey } from '../../utils/statusHelper';
 import { findMatchingPartMaster, resolveCanonicalPartSpecs } from '../../utils/partMasterUtils';
 import { buildRepairStockRows } from '../../utils/repairStockSync';
 import { exportManagementReportPDF } from '../../utils/managementReportPdf';
 import { resolveRecordScrapValuation } from '../../utils/scrapValuation';
+import {
+  ToolingFilterCategory,
+  TOOLING_CATEGORY_OPTIONS,
+  normalizeToolingFilterCategory,
+  resolveToolingCategory,
+  getToolingCategoryLabel
+} from '../../utils/toolingCategory';
 import { useLanguage } from '../../i18n';
 
 interface CostDashboardTabProps {
@@ -191,17 +200,30 @@ function extractRecordFinancials(rec: RegrindingRecord, partMaster?: PartMaster)
     : rec.laborTimeMinutes !== undefined
     ? Number(rec.laborTimeMinutes)
     : Math.round((rec.laborHours !== undefined ? Number(rec.laborHours) : 1) * 60);
+  const fallbackSim = !isScrap && (rec.totalTrueCost === undefined || rec.laborCostThb === undefined) && !rec.costBreakdownSnapshot
+    ? CostSavingCalculationService.calculateTrueJobCostStepByStep(
+        CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+          costSavingService.getActiveTrueCostProfile(),
+          {
+            totalHours: laborMinutes / 60,
+            quantityPieces: qty,
+            newPurchasePricePerPiece: 0,
+            overrides: rec.costOverrides
+          }
+        )
+      )
+    : undefined;
   const laborCost = isScrap
     ? 0
     : rec.laborCostThb !== undefined
     ? Number(rec.laborCostThb)
-    : Math.round((laborMinutes / 60) * 180);
+    : Number((rec.costBreakdownSnapshot?.step2TotalLaborCost ?? fallbackSim?.step2TotalLaborCost ?? 0));
   const spareCost = isScrap ? 0 : (rec.sparePartsCost !== undefined ? Number(rec.sparePartsCost) : 0);
   const repairCost = isScrap
     ? 0
     : rec.totalTrueCost !== undefined
     ? Number(rec.totalTrueCost)
-    : laborCost + spareCost;
+    : Number((rec.costBreakdownSnapshot?.step5GrandTotalJobCost ?? fallbackSim?.step5GrandTotalJobCost ?? (laborCost + spareCost)));
 
   const canonicalUnitPrice = partMaster
     ? resolveCanonicalPartSpecs(partMaster, {
@@ -285,6 +307,15 @@ const formatTooltipLabel = (label: any, payload: any) => payload?.[0]?.payload?.
 const formatComposedTooltipValue = (value: any, name: string) =>
   name === 'Saving %' ? [`${value}%`, name] : [`฿${Number(value).toLocaleString()}`, name];
 const formatCurrencyTooltipValue = (value: any, name: string) => [`฿${Number(value).toLocaleString()}`, name];
+const ROI_MARGIN_LABELS = { top: 28, right: 20, left: 4, bottom: 4 };
+const ROI_MARGIN_COMPACT = { top: 14, right: 16, left: 4, bottom: 4 };
+const ROI_LINE_DOT = { r: 3, strokeWidth: 1.5 };
+const ROI_LINE_ACTIVE_DOT = { r: 5 };
+const formatRoiYAxisTick = (v: number) => `${v}%`;
+const formatRoiTooltipValue = (value: any, name: string, item: any) => {
+  if (item?.dataKey === 'roiPct') return [`${Number(value).toFixed(1)}%`, name];
+  return [`฿${Number(value).toLocaleString()}`, name];
+};
 
 interface TvAutoRefreshControlProps {
   isEn: boolean;
@@ -294,19 +325,21 @@ interface TvAutoRefreshControlProps {
 const TvAutoRefreshControl: React.FC<TvAutoRefreshControlProps> = React.memo(({ isEn, onRefresh }) => {
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [countdown, setCountdown] = useState<number>(30);
+  const countdownRef = useRef<number>(30);
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
 
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          onRefreshRef.current();
-          return 30;
-        }
-        return prev - 1;
-      });
+      if (countdownRef.current <= 1) {
+        countdownRef.current = 30;
+        setCountdown(30);
+        onRefreshRef.current();
+      } else {
+        countdownRef.current -= 1;
+        setCountdown(countdownRef.current);
+      }
     }, 1000);
     return () => clearInterval(timer);
   }, [autoRefresh]);
@@ -345,7 +378,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   const [topListScope, setTopListScope] = useState<'PERIOD' | 'ALL_TIME'>('PERIOD');
   const [scrapTopScope, setScrapTopScope] = useState<'PERIOD' | 'ALL_TIME'>('ALL_TIME');
   const [topDisplayLimit, setTopDisplayLimit] = useState<5 | 10>(5);
-  const [chartViewMode, setChartViewMode] = useState<'SPLIT' | 'TREND' | 'CUMULATIVE'>('SPLIT');
+  const [chartViewMode, setChartViewMode] = useState<'SPLIT' | 'TREND' | 'CUMULATIVE' | 'MONTHLY_ROI'>('SPLIT');
   const [showChartDataLabels, setShowChartDataLabels] = useState<boolean>(true);
 
   // Live reactive data subscriptions across the entire application
@@ -442,13 +475,31 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     return latest;
   }, [regrindRecords]);
 
+  const activePartCategory: ToolingFilterCategory = useMemo(
+    () => normalizeToolingFilterCategory(filters.partType),
+    [filters.partType]
+  );
+
+  const activeCategoryLabel = useMemo(
+    () => getToolingCategoryLabel(activePartCategory, isEn),
+    [activePartCategory, isEn]
+  );
+
   // -------------------------------------------------------------
   // 1. REAL-TIME STATUS COUNTS ACROSS ENTIRE QUEUE & APP
   // -------------------------------------------------------------
+  const categoryFilteredTickets = useMemo(() => {
+    if (activePartCategory === 'ALL') return allTickets;
+    return allTickets.filter(t => {
+      const pm = findMatchingPartMaster(partMasters, t.partCode, t.partName);
+      return resolveToolingCategory({ partMaster: pm, partName: t.partName, partCode: t.partCode }) === activePartCategory;
+    });
+  }, [allTickets, partMasters, activePartCategory]);
+
   const lineFilteredTickets = useMemo(() => {
-    if (filters.lineId === 'ALL') return allTickets;
-    return allTickets.filter(t => t.lineId === filters.lineId);
-  }, [allTickets, filters.lineId]);
+    if (filters.lineId === 'ALL') return categoryFilteredTickets;
+    return categoryFilteredTickets.filter(t => t.lineId === filters.lineId);
+  }, [categoryFilteredTickets, filters.lineId]);
 
   const realtimeQueueSummary = useMemo(() => {
     const counts: Record<CanonicalStatusKey, { jobs: number; pieces: number }> = {
@@ -482,10 +533,15 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
   // -------------------------------------------------------------
   // 2. STOCK PART REPAIR LIVE POOL (MATCHES STOCK MATRIX 1:1)
   // -------------------------------------------------------------
+  const categoryFilteredPartMasters = useMemo(() => {
+    if (activePartCategory === 'ALL') return partMasters;
+    return partMasters.filter(pm => resolveToolingCategory({ partMaster: pm }) === activePartCategory);
+  }, [partMasters, activePartCategory]);
+
   const stockPoolSummary = useMemo(() => {
     const summary = buildRepairStockRows({
-      partMasters,
-      queueTickets: allTickets,
+      partMasters: categoryFilteredPartMasters,
+      queueTickets: categoryFilteredTickets,
       storedRepairStocks,
       lines: lineConfigs,
       issueRecords: repairStockIssues
@@ -500,15 +556,23 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       scrapTotal: summary.totalScrap,
       lowStockCount: summary.lowBufferCount
     };
-  }, [partMasters, storedRepairStocks, allTickets, lineConfigs, repairStockIssues]);
+  }, [categoryFilteredPartMasters, storedRepairStocks, categoryFilteredTickets, lineConfigs, repairStockIssues]);
 
   // -------------------------------------------------------------
-  // 3. FILTERED REPAIR HISTORY RECORDS (BY PERIOD & LINE)
+  // 3. FILTERED REPAIR HISTORY RECORDS (BY LINE, CATEGORY & PERIOD)
   // -------------------------------------------------------------
-  const lineFilteredRecords = useMemo(() => {
+  const lineOnlyFilteredRecords = useMemo(() => {
     if (filters.lineId === 'ALL') return regrindRecords;
     return regrindRecords.filter(r => (r.lineId || r.lineLastUsed) === filters.lineId);
   }, [regrindRecords, filters.lineId]);
+
+  const lineFilteredRecords = useMemo(() => {
+    if (activePartCategory === 'ALL') return lineOnlyFilteredRecords;
+    return lineOnlyFilteredRecords.filter(rec => {
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
+      return resolveToolingCategory({ partMaster: pm, partName: rec.partName, partCode: rec.partCode }) === activePartCategory;
+    });
+  }, [lineOnlyFilteredRecords, partMasters, activePartCategory]);
 
   const periodFilteredRecords = useMemo(() => {
     return lineFilteredRecords.filter(rec => {
@@ -657,14 +721,22 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         count += 1;
       });
 
+      const avoidedExact = Number(avoided.toFixed(2));
+      const repairExact = Number(repair.toFixed(2));
+      const savingExact = Number(saving.toFixed(2));
       const savingPct = avoided > 0 ? Number(((saving / avoided) * 100).toFixed(1)) : 0;
+      const roiPct = repairExact > 0 ? Number(((savingExact / repairExact) * 100).toFixed(1)) : 0;
       return {
         label,
         tooltipLabel: tooltipLabel || label,
         avoided: Math.round(avoided),
         repair: Math.round(repair),
         saving: Math.round(saving),
+        exactAvoided: avoidedExact,
+        exactRepair: repairExact,
+        exactSaving: savingExact,
         savingPct,
+        roiPct,
         count
       };
     };
@@ -706,12 +778,13 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     } else if (filters.periodType === 'MONTHLY') {
       const yr = filters.year;
       const mo = filters.month || 11;
+      const mName = monthNamesShort[Math.max(0, mo - 1)];
       const daysInMonth = new Date(yr, mo, 0).getDate();
       const points: ReturnType<typeof buildPoint>[] = [];
       for (let day = 1; day <= daysInMonth; day++) {
         const iso = `${yr}-${String(mo).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const recs = periodFilteredRecords.filter(r => getRecordDateStr(r) === iso);
-        points.push(buildPoint(String(day), recs));
+        points.push(buildPoint(String(day), recs, `${day} ${mName} ${yr}`));
       }
       rawPoints = points;
     } else if (filters.periodType === 'YEARLY') {
@@ -848,6 +921,195 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
     [trendChartData]
   );
 
+  // Monthly Tooling Cost Trends & ROI (Full 12 months of selected year, excluding SCRAP)
+  const monthlyRoiSummary = useMemo(() => {
+    const targetYear = filters.year;
+    const buckets = Array.from({ length: 12 }, (_, idx) => {
+      const monthNum = idx + 1;
+      return {
+        month: monthNum,
+        label: monthNamesShort[idx],
+        tooltipLabel: `${monthNamesShort[idx]} ${targetYear}`,
+        newValue: 0,
+        repairCost: 0,
+        netSaving: 0,
+        roiPct: 0,
+        count: 0,
+        pieces: 0
+      };
+    });
+
+    const catMap = new Map<
+      Exclude<ToolingFilterCategory, 'ALL'>,
+      { jobs: number; pieces: number; newValue: number; repairCost: number; netSaving: number }
+    >();
+    TOOLING_CATEGORY_OPTIONS.forEach(opt => {
+      catMap.set(opt.id, { jobs: 0, pieces: 0, newValue: 0, repairCost: 0, netSaving: 0 });
+    });
+
+    lineFilteredRecords.forEach(rec => {
+      const dateStr = getRecordDateStr(rec);
+      if (!dateStr) return;
+      const recYear = Number(dateStr.slice(0, 4));
+      if (recYear !== targetYear) return;
+      const recMonth = Number(dateStr.slice(5, 7));
+      if (recMonth < 1 || recMonth > 12) return;
+
+      if (resolveUnifiedStatusKey(rec) === 'SCRAP') return;
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
+      const fin = extractRecordFinancials(rec, pm);
+
+      const bucket = buckets[recMonth - 1];
+      bucket.newValue += fin.newPrice;
+      bucket.repairCost += fin.repairCost;
+      bucket.netSaving += fin.netSaving;
+      bucket.count += 1;
+      bucket.pieces += fin.qty;
+
+      const catKey = resolveToolingCategory({ partMaster: pm, partName: rec.partName, partCode: rec.partCode });
+      const catEntry = catMap.get(catKey);
+      if (catEntry) {
+        catEntry.jobs += 1;
+        catEntry.pieces += fin.qty;
+        catEntry.newValue += fin.newPrice;
+        catEntry.repairCost += fin.repairCost;
+        catEntry.netSaving += fin.netSaving;
+      }
+    });
+
+    let totalNewValue = 0;
+    let totalRepairCost = 0;
+    let totalNetSaving = 0;
+    let totalJobs = 0;
+    let totalPieces = 0;
+    let hasAnyData = false;
+
+    const data = buckets.map(b => {
+      const newValue = Number(b.newValue.toFixed(2));
+      const repairCost = Number(b.repairCost.toFixed(2));
+      const netSaving = Number(b.netSaving.toFixed(2));
+      const roiPct = repairCost > 0 ? Number(((netSaving / repairCost) * 100).toFixed(1)) : 0;
+      totalNewValue += newValue;
+      totalRepairCost += repairCost;
+      totalNetSaving += netSaving;
+      totalJobs += b.count;
+      totalPieces += b.pieces;
+      if (b.count > 0) hasAnyData = true;
+      return {
+        ...b,
+        newValue,
+        repairCost,
+        netSaving,
+        roiPct
+      };
+    });
+
+    const annualRoiPct = totalRepairCost > 0
+      ? Number(((totalNetSaving / totalRepairCost) * 100).toFixed(1))
+      : 0;
+
+    const visibleCats =
+      activePartCategory === 'ALL'
+        ? TOOLING_CATEGORY_OPTIONS
+        : TOOLING_CATEGORY_OPTIONS.filter(opt => opt.id === activePartCategory);
+
+    const categoryBreakdown = visibleCats.map(opt => {
+      const entry = catMap.get(opt.id) || { jobs: 0, pieces: 0, newValue: 0, repairCost: 0, netSaving: 0 };
+      const roiPct = entry.repairCost > 0 ? Number(((entry.netSaving / entry.repairCost) * 100).toFixed(1)) : 0;
+      const sharePct = totalNetSaving > 0 ? Number(((entry.netSaving / totalNetSaving) * 100).toFixed(1)) : 0;
+      return {
+        category: opt.id,
+        label: isEn ? opt.labelEn : opt.labelTh,
+        jobs: entry.jobs,
+        pieces: entry.pieces,
+        newValue: Number(entry.newValue.toFixed(2)),
+        repairCost: Number(entry.repairCost.toFixed(2)),
+        netSaving: Number(entry.netSaving.toFixed(2)),
+        roiPct,
+        sharePct
+      };
+    });
+
+    return {
+      data,
+      totalNewValue: Number(totalNewValue.toFixed(2)),
+      totalRepairCost: Number(totalRepairCost.toFixed(2)),
+      totalNetSaving: Number(totalNetSaving.toFixed(2)),
+      annualRoiPct,
+      totalJobs,
+      totalPieces,
+      categoryBreakdown,
+      hasAnyData
+    };
+  }, [lineFilteredRecords, filters.year, partMasters, monthNamesShort, activePartCategory, isEn]);
+
+  // Adaptive Cost & ROI summary synced with the active top Period Filter (hours / weeks / days / months)
+  const periodRoiSummary = useMemo(() => {
+    let totalNewValue = 0;
+    let totalRepairCost = 0;
+    let totalNetSaving = 0;
+    let hasAnyData = false;
+
+    const data = trendChartData.map(pt => {
+      totalNewValue += pt.exactAvoided;
+      totalRepairCost += pt.exactRepair;
+      totalNetSaving += pt.exactSaving;
+      if (pt.count > 0) hasAnyData = true;
+      return {
+        label: pt.label,
+        tooltipLabel: pt.tooltipLabel,
+        newValue: pt.exactAvoided,
+        repairCost: pt.exactRepair,
+        netSaving: pt.exactSaving,
+        roiPct: pt.roiPct,
+        count: pt.count
+      };
+    });
+
+    const overallRoiPct = totalRepairCost > 0
+      ? Number(((totalNetSaving / totalRepairCost) * 100).toFixed(1))
+      : 0;
+
+    return {
+      data,
+      totalNewValue: Number(totalNewValue.toFixed(2)),
+      totalRepairCost: Number(totalRepairCost.toFixed(2)),
+      totalNetSaving: Number(totalNetSaving.toFixed(2)),
+      overallRoiPct,
+      hasAnyData
+    };
+  }, [trendChartData]);
+
+  const renderMonthlyRoiLabel = useCallback(
+    (props: any) => {
+      const idx = typeof props.index === 'number' ? props.index : -1;
+      const pt = idx >= 0 ? periodRoiSummary.data[idx] : undefined;
+      if (!pt || pt.count <= 0) return null;
+      const cx = Number(props.x || 0);
+      const rawY = Number(props.y || 0);
+      const cy = rawY < 22 ? rawY + 14 : rawY - 9;
+      const lastIdx = periodRoiSummary.data.length - 1;
+      const anchor = lastIdx === 0 ? 'middle' : idx === lastIdx ? 'end' : idx === 0 ? 'start' : 'middle';
+      return (
+        <text
+          x={cx}
+          y={cy}
+          textAnchor={anchor}
+          fill="#d8b4fe"
+          stroke="#080c15"
+          strokeWidth={3.5}
+          paintOrder="stroke"
+          fontSize={10}
+          fontWeight={700}
+          className="font-mono tabular-nums pointer-events-none"
+        >
+          {`${Number(props.value || 0).toFixed(0)}%`}
+        </text>
+      );
+    },
+    [periodRoiSummary.data]
+  );
+
   // Compact Line Chips for quick click-filter inside the Full-Width Chart header
   const lineQuickChips = useMemo(() => {
     const map = new Map<ProductionLineId, { jobs: number; saving: number; newPrice: number }>();
@@ -866,10 +1128,16 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       if (filters.periodType === 'YEARLY' && Number(dateStr.slice(0, 4)) !== filters.year) return;
 
       if (resolveUnifiedStatusKey(rec) === 'SCRAP') return;
+      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
+      if (
+        activePartCategory !== 'ALL' &&
+        resolveToolingCategory({ partMaster: pm, partName: rec.partName, partCode: rec.partCode }) !== activePartCategory
+      ) {
+        return;
+      }
       const line = (rec.lineId || rec.lineLastUsed || 'E1') as ProductionLineId;
       const entry = map.get(line);
       if (!entry) return;
-      const pm = findMatchingPartMaster(partMasters, rec.partCode, rec.partName);
       const fin = extractRecordFinancials(rec, pm);
       entry.jobs += 1;
       entry.saving += fin.netSaving;
@@ -882,7 +1150,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
       saving: val.saving,
       savingPct: val.newPrice > 0 ? (val.saving / val.newPrice) * 100 : 0
     }));
-  }, [regrindRecords, filters.periodType, filters.year, filters.month, activeSelectedDate, weekBounds, partMasters]);
+  }, [regrindRecords, filters.periodType, filters.year, filters.month, activeSelectedDate, weekBounds, partMasters, activePartCategory]);
 
   // -------------------------------------------------------------
   // 6. TOP 10 ANALYTICS (COMPUTED TOP 10, DEFAULT COLLAPSED TO TOP 5)
@@ -1159,6 +1427,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                 ? 'All Lines (E1–E5)'
                 : 'ทุกลายน์ (E1–E5)'
               : `LINE ${filters.lineId}`,
+          categoryLabel: activeCategoryLabel,
           generatedAt: new Date().toLocaleString(isEn ? 'en-GB' : 'th-TH'),
           totalNetSaving: savingSummary.totalNetSaving,
           savingPct: savingSummary.savingPct,
@@ -1201,7 +1470,27 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         topRepaired: top10RepairedParts,
         topScrapped: pdfTopScrapped,
         topScrappedIsAllTime: scrapTopScope === 'ALL_TIME' || shouldFallbackTopScrap,
-        topReasons: top10DefectReasons
+        topReasons: top10DefectReasons,
+        monthlyRoiReport: {
+          year: filters.year,
+          totalNewValue: monthlyRoiSummary.totalNewValue,
+          totalRepairCost: monthlyRoiSummary.totalRepairCost,
+          totalNetSaving: monthlyRoiSummary.totalNetSaving,
+          annualRoiPct: monthlyRoiSummary.annualRoiPct,
+          totalJobs: monthlyRoiSummary.totalJobs,
+          totalPieces: monthlyRoiSummary.totalPieces,
+          months: monthlyRoiSummary.data.map(m => ({
+            month: m.month,
+            label: m.label,
+            jobs: m.count,
+            pieces: m.pieces,
+            newValue: m.newValue,
+            repairCost: m.repairCost,
+            netSaving: m.netSaving,
+            roiPct: m.roiPct
+          })),
+          categoryBreakdown: monthlyRoiSummary.categoryBreakdown
+        }
       });
       setExportNotice(
         isEn
@@ -1308,7 +1597,7 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
               </span>
               <span className="text-slate-600" aria-hidden="true">·</span>
               <span className="text-slate-400 font-mono tabular-nums whitespace-nowrap">
-                {isEn ? `${partMasters.length} Parts` : `${partMasters.length} พาร์ท`}
+                {isEn ? `${categoryFilteredPartMasters.length} Parts` : `${categoryFilteredPartMasters.length} พาร์ท`}
               </span>
             </div>
             <button
@@ -1574,9 +1863,19 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
               {isEn ? 'No regrind repair logs found for ' : 'ไม่พบประวัติงานซ่อมในช่วงเวลา '}
               <strong className="font-mono">{periodScopeDescription}</strong>
               {filters.lineId !== 'ALL' ? ` (LINE ${filters.lineId})` : ''}
+              {activePartCategory !== 'ALL' ? ` · ${activeCategoryLabel}` : ''}
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {activePartCategory !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => onFilterChange({ ...filters, partType: 'ALL' })}
+                className="px-2.5 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-500/40 font-mono text-[11px] cursor-pointer"
+              >
+                {isEn ? 'All Tooling Categories' : 'แสดงทุกหมวดหมู่เครื่องมือ'}
+              </button>
+            )}
             {filters.periodType === 'DAILY' && latestRecordDate && (
               <button
                 type="button"
@@ -1592,8 +1891,8 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
               className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 font-mono text-[11px] cursor-pointer"
             >
               {isEn
-                ? `View All-Time Logs (${regrindRecords.length} entries)`
-                : `ดูประวัติสะสมทั้งหมด (${regrindRecords.length} รายการ)`}
+                ? `View All-Time Logs (${lineFilteredRecords.length} entries)`
+                : `ดูประวัติสะสมทั้งหมด (${lineFilteredRecords.length} รายการ)`}
             </button>
           </div>
         </div>
@@ -1687,7 +1986,16 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
                   chartViewMode === 'CUMULATIVE' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                {isEn ? 'Cumulative (Line)' : 'แนวโน้มสะสม (Line)'}
+                {isEn ? 'Cumulative (Line)' : 'แนวโน้มสะสม'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartViewMode('MONTHLY_ROI')}
+                className={`px-2 py-0.5 rounded font-medium cursor-pointer whitespace-nowrap shrink-0 ${
+                  chartViewMode === 'MONTHLY_ROI' ? 'bg-purple-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {isEn ? 'Cost & ROI' : 'ต้นทุน & ROI'}
               </button>
             </div>
 
@@ -1708,7 +2016,140 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 w-full">
-          {trendChartData.some(p => p.count > 0) ? (
+          {chartViewMode === 'MONTHLY_ROI' ? (
+            periodRoiSummary.hasAnyData ? (
+              <div className="h-full min-h-[160px] lg:min-h-0 bg-[#080c15] border border-purple-500/25 rounded-lg px-2 py-1.5 flex flex-col">
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs mb-0.5 px-1">
+                  <span className="font-semibold text-slate-200 truncate">
+                    {filters.periodType === 'WEEKLY'
+                      ? isEn
+                        ? `Tooling Cost Trends & ROI — Weekly (${monthNamesShort[Math.max(0, (filters.month || 1) - 1)]} ${filters.year})`
+                        : `แนวโน้มต้นทุนทูลลิ่ง & ROI — รายสัปดาห์ (${monthNamesShort[Math.max(0, (filters.month || 1) - 1)]} ${filters.year})`
+                      : isEn
+                      ? `Tooling Cost Trends & ROI — ${periodScopeDescription}`
+                      : `แนวโน้มต้นทุนทูลลิ่ง & ROI — ${periodScopeDescription}`}
+                    {filters.periodType === 'DAILY' && (
+                      <span className="ml-1.5 font-mono text-[11px] text-purple-300">
+                        {dailyHasNightShift
+                          ? isEn
+                            ? '(08:00–07:00 · 24h Shift)'
+                            : '(08:00–07:00 · กะดึก 24 ชม.)'
+                          : '(08:00–20:00)'}
+                      </span>
+                    )}
+                    {filters.periodType === 'WEEKLY' && periodRoiSummary.data.length > 0 && (
+                      <span className="ml-1.5 font-mono text-[11px] text-purple-300">
+                        ({periodRoiSummary.data[0].label}–{periodRoiSummary.data[periodRoiSummary.data.length - 1].label})
+                      </span>
+                    )}
+                    {activePartCategory !== 'ALL' && (
+                      <span className="ml-1.5 text-purple-300">· {activeCategoryLabel}</span>
+                    )}
+                  </span>
+                  <div className="flex items-center gap-3 font-mono tabular-nums text-[11px] shrink-0">
+                    <span className="text-amber-300">
+                      {isEn ? 'Repair' : 'ต้นทุนซ่อม'}: ฿{periodRoiSummary.totalRepairCost.toLocaleString()}
+                    </span>
+                    <span className="text-emerald-300">
+                      {isEn ? 'Saving' : 'ประหยัดสุทธิ'}: ฿{periodRoiSummary.totalNetSaving.toLocaleString()}
+                    </span>
+                    <span className="font-bold text-purple-300">
+                      ROI: {periodRoiSummary.overallRoiPct.toLocaleString()}%
+                    </span>
+                  </div>
+                </div>
+                <div className="flex-1 min-h-0 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={periodRoiSummary.data}
+                      margin={showChartDataLabels ? ROI_MARGIN_LABELS : ROI_MARGIN_COMPACT}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" vertical={false} />
+                      <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} tickLine={false} minTickGap={4} />
+                      <YAxis
+                        yAxisId="amount"
+                        stroke="#94a3b8"
+                        fontSize={11}
+                        width={46}
+                        tickLine={false}
+                        tickFormatter={formatCumulativeYAxisTick}
+                      />
+                      <YAxis
+                        yAxisId="roi"
+                        orientation="right"
+                        stroke="#c084fc"
+                        fontSize={11}
+                        width={48}
+                        tickLine={false}
+                        tickFormatter={formatRoiYAxisTick}
+                      />
+                      <Tooltip
+                        contentStyle={LINE_TOOLTIP_STYLE}
+                        labelFormatter={formatTooltipLabel}
+                        formatter={formatRoiTooltipValue}
+                      />
+                      <Legend wrapperStyle={CHART_LEGEND_STYLE} iconSize={9} />
+                      <Line
+                        yAxisId="amount"
+                        type="monotone"
+                        dataKey="newValue"
+                        name={isEn ? 'New Value Avoided' : 'มูลค่าซื้อใหม่'}
+                        stroke="#38bdf8"
+                        strokeWidth={2}
+                        dot={ROI_LINE_DOT}
+                        activeDot={ROI_LINE_ACTIVE_DOT}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        yAxisId="amount"
+                        type="monotone"
+                        dataKey="netSaving"
+                        name={isEn ? 'Net Saving' : 'ยอดประหยัดสุทธิ'}
+                        stroke="#10b981"
+                        strokeWidth={2.25}
+                        dot={ROI_LINE_DOT}
+                        activeDot={ROI_LINE_ACTIVE_DOT}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        yAxisId="amount"
+                        type="monotone"
+                        dataKey="repairCost"
+                        name={isEn ? 'Repair Cost' : 'ต้นทุนซ่อมจริง'}
+                        stroke="#f59e0b"
+                        strokeWidth={2}
+                        dot={ROI_LINE_DOT}
+                        activeDot={ROI_LINE_ACTIVE_DOT}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        yAxisId="roi"
+                        type="monotone"
+                        dataKey="roiPct"
+                        name={isEn ? 'ROI %' : 'ผลตอบแทน ROI %'}
+                        stroke="#c084fc"
+                        strokeWidth={2.25}
+                        strokeDasharray="5 3"
+                        dot={ROI_LINE_DOT}
+                        activeDot={ROI_LINE_ACTIVE_DOT}
+                        isAnimationActive={false}
+                      >
+                        {showChartDataLabels && (
+                          <LabelList dataKey="roiPct" content={renderMonthlyRoiLabel} />
+                        )}
+                      </Line>
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            ) : (
+              <div className="h-full flex items-center justify-center text-slate-500 text-xs border border-dashed border-white/10 rounded-lg px-4 text-center">
+                {isEn
+                  ? `No repair logs recorded in ${periodScopeDescription}${activePartCategory !== 'ALL' ? ` · ${activeCategoryLabel}` : ''} for Cost & ROI trends`
+                  : `ยังไม่มีรายการงานซ่อมในช่วง ${periodScopeDescription}${activePartCategory !== 'ALL' ? ` · ${activeCategoryLabel}` : ''} สำหรับกราฟต้นทุนและ ROI`}
+              </div>
+            )
+          ) : trendChartData.some(p => p.count > 0) ? (
             <div className="h-full min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5">
               {chartViewMode !== 'CUMULATIVE' && (
                 <div
@@ -2277,6 +2718,20 @@ export const CostDashboardTab: React.FC<CostDashboardTabProps> = ({
         {PRODUCTION_LINES.map(l => (
           <option key={l} value={l}>
             LINE {l}
+          </option>
+        ))}
+      </select>
+
+      <select
+        aria-label={isEn ? 'Filter by tooling category' : 'กรองตามหมวดหมู่เครื่องมือ'}
+        value={activePartCategory}
+        onChange={e => onFilterChange({ ...filters, partType: e.target.value })}
+        className="h-8 px-2.5 bg-slate-950 border border-white/15 rounded-lg text-violet-300 font-mono text-xs font-semibold focus:border-violet-400 focus:outline-none cursor-pointer whitespace-nowrap"
+      >
+        <option value="ALL">{isEn ? 'All Categories' : 'ทุกหมวดหมู่เครื่องมือ'}</option>
+        {TOOLING_CATEGORY_OPTIONS.map(opt => (
+          <option key={opt.id} value={opt.id}>
+            {isEn ? opt.labelEn : opt.labelTh}
           </option>
         ))}
       </select>

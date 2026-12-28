@@ -362,6 +362,7 @@ export interface TrueJobCostSimulationInput {
   newPurchasePricePerPiece: number; // e.g. 2,500 THB per new tool
   targetToolLifeShots?: number; // e.g. 15,000,000 shots
   isScrapOrNonRegrindable?: boolean; // True when part cannot be reground -> 0 repair cost & 0 saving
+  skillAllowances?: Partial<Record<TechnicianSkillGrade, number>>; // Optional custom skill premiums (THB/hr)
 }
 
 export interface TrueJobCostSimulationResult {
@@ -403,6 +404,95 @@ export interface TrueJobCostSimulationResult {
   step5NetCostSaving: number;
   step5SavingPercentage: number;
   isScrapOrNonRegrindable?: boolean;
+
+  // Resolved effective inputs used for auditability
+  effectiveMachineHours?: number;
+  effectiveSetupHours?: number;
+  effectiveDirectHours?: number;
+  effectiveQcHours?: number;
+  effectiveSkillGrade?: TechnicianSkillGrade;
+  effectiveOvertimeCondition?: OvertimeMultiplierType;
 }
 
+export type SkillAllowanceMap = Record<TechnicianSkillGrade, number>;
 
+export interface TrueCostFactorRevisionEntry {
+  id: string;
+  revisionDate: string;
+  changedBy: string;
+  summary: string;
+  totalMachineRatePerHour: number;
+  effectiveOtRatePerHour: number;
+  batchConsumablesTotal: number;
+  batchQcAndOverheadTotal: number;
+}
+
+export interface TrueCostFactorProfile {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  isSystemPreset?: boolean;
+
+  // Step 1: Machine Capital & Electricity
+  machineAssetValueThb: number;
+  usefulLifeHours: number;
+  maintenanceReservePerHour: number;
+  ratedPowerKw: number;
+  loadFactorPercent: number;
+  electricityPricePerKwh: number;
+  defaultMachineHours: number;
+
+  // Step 2: Labor, OT & Skill Allowance
+  baseLaborRatePerHour: number;
+  skillGrade: TechnicianSkillGrade;
+  skillAllowances: SkillAllowanceMap;
+  overtimeCondition: OvertimeMultiplierType;
+  setupLaborHours: number;
+  directLaborHours: number;
+  includesLaborInMachineRate: boolean;
+
+  // Step 3: Batch Consumables (charged per job / batch)
+  wheelWearCostPerJob: number;
+  dressingToolWearCost: number;
+  consumableSundriesCost: number;
+  coolantCostPerJob: number;
+
+  // Step 4: Batch QC & Overhead (charged per job / batch)
+  qcInspectionHours: number;
+  qcHourlyRate: number;
+  shopfloorOverheadFixedThb: number;
+
+  // Metadata & audit
+  updatedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  revisionHistory: TrueCostFactorRevisionEntry[];
+}
+
+export interface JobCostOverrides {
+  overtimeCondition?: OvertimeMultiplierType;
+  skillGrade?: TechnicianSkillGrade;
+  setupLaborHours?: number;
+  qcInspectionHours?: number;
+}
+
+export interface OpenQueueImpactItem {
+  ticketId: string;
+  jobCode: string;
+  partName: string;
+  status: string;
+  oldCost: number;
+  newCost: number;
+  deltaCost: number;
+}
+
+export interface OpenQueueImpactPreview {
+  totalOpenCount: number;
+  affectedCount: number;
+  oldTotalCost: number;
+  newTotalCost: number;
+  deltaCost: number;
+  deltaPercent: number;
+  items: OpenQueueImpactItem[];
+}

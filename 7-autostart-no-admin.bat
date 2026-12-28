@@ -1,5 +1,6 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 
 if not exist "data" mkdir "data"
@@ -26,14 +27,15 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [OK] Registered User Auto-Start (No Administrator required!):
+echo [OK] Registered User Auto-Start ^(No Administrator required!^):
 echo      %VBS_PATH%
 echo.
 echo      The server will start silently in the background whenever you
 echo      log in to Windows.
 echo      Boot log file: %CD%\data\server-boot.log
 echo.
-echo      To remove it later, run 6-remove-autostart-windows.bat
-echo      or delete the file above.
+echo      To test immediately  : Double-click 8-check-status-windows.bat
+echo      To start silently now: wscript "%VBS_PATH%"
+echo      To remove later      : Double-click 6-remove-autostart-windows.bat
 echo.
 pause

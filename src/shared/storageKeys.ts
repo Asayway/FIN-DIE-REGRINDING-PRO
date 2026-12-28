@@ -40,6 +40,8 @@ export const SHARED_DB_KEYS = [
   'fin_die_master_log_records_v1',
   'fin_die_part_cost_masters_v1',
   'fin_die_cost_rate_masters_v1',
+  'fin_die_true_cost_profiles_v1',
+  'fin_die_active_true_cost_profile_id_v1',
   'fin_die_regrind_transactions_v1',
   'findie_tv_autocycle_config_v2'
 ] as const;

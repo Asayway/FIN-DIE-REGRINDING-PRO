@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
+chcp 65001 >nul
 cd /d "%~dp0"
 
 net session >nul 2>&1
@@ -13,10 +14,12 @@ if errorlevel 1 (
 
 set "SERVER_PORT=3000"
 if exist ".env" (
-  for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
+  for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env") do (
     set "KEY=%%~A"
     set "VAL=%%~B"
+    set "KEY=!KEY: =!"
     if /I "!KEY!"=="PORT" if not "!VAL!"=="" (
+      set "VAL=!VAL:"=!"
       set "VAL=!VAL: =!"
       if not "!VAL!"=="" set "SERVER_PORT=!VAL!"
     )
@@ -34,6 +37,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo [OK] Firewall port %SERVER_PORT% (TCP Inbound) is now OPEN for LAN PCs.
+echo [OK] Firewall port %SERVER_PORT% ^(TCP Inbound^) is now OPEN for LAN PCs.
 echo.
 pause

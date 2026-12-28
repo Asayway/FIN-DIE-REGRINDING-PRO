@@ -5,8 +5,34 @@ import {
   DecisionVerdict,
   CostSummaryMetrics,
   TrueJobCostSimulationInput,
-  TrueJobCostSimulationResult
+  TrueJobCostSimulationResult,
+  TrueCostFactorProfile,
+  JobCostOverrides,
+  SkillAllowanceMap,
+  TechnicianSkillGrade,
+  OpenQueueImpactPreview,
+  OpenQueueImpactItem
 } from '../types/costSaving';
+
+export const DEFAULT_SKILL_ALLOWANCES: SkillAllowanceMap = {
+  GRADE_C: 0,
+  GRADE_B: 20,
+  GRADE_A: 50,
+  GRADE_S: 90
+};
+
+export const OPEN_QUEUE_COST_RECALC_STATUSES = new Set([
+  'PENDING',
+  'IN_PROCESS',
+  'PAUSED',
+  'POSTPONED',
+  'READY'
+]);
+
+export function isOpenQueueStatusForCostRecalc(status?: string): boolean {
+  if (!status) return false;
+  return OPEN_QUEUE_COST_RECALC_STATUSES.has(status.toUpperCase());
+}
 
 export interface CalculationInput {
   // Machine & Labor Hours + Rates
@@ -998,15 +1024,13 @@ export class CostSavingCalculationService {
 
     // --- STEP 2: Employee Labor, Overtime & Skill Allowance ---
     const baseWage = Math.max(0, input.baseLaborRatePerHour || 0);
-    let skillAllowancePerHour = 0;
-    switch (input.skillGrade) {
-      case 'GRADE_S': skillAllowancePerHour = 90; break; // Master Toolmaker
-      case 'GRADE_A': skillAllowancePerHour = 50; break; // Senior Specialist
-      case 'GRADE_B': skillAllowancePerHour = 20; break; // Standard Technician
-      case 'GRADE_C':
-      default:
-        skillAllowancePerHour = 0; break; // Junior
-    }
+    const allowances: SkillAllowanceMap = {
+      GRADE_C: input.skillAllowances?.GRADE_C ?? DEFAULT_SKILL_ALLOWANCES.GRADE_C,
+      GRADE_B: input.skillAllowances?.GRADE_B ?? DEFAULT_SKILL_ALLOWANCES.GRADE_B,
+      GRADE_A: input.skillAllowances?.GRADE_A ?? DEFAULT_SKILL_ALLOWANCES.GRADE_A,
+      GRADE_S: input.skillAllowances?.GRADE_S ?? DEFAULT_SKILL_ALLOWANCES.GRADE_S
+    };
+    const skillAllowancePerHour = Math.max(0, Number(allowances[input.skillGrade] ?? 0));
 
     const effectiveBaseRatePerHour = Number((baseWage + skillAllowancePerHour).toFixed(2));
 
@@ -1035,14 +1059,14 @@ export class CostSavingCalculationService {
 
     const step2TotalLaborCost = Number((step2SetupLaborCost + step2DirectLaborCost).toFixed(2));
 
-    // --- STEP 3: Consumables & Abrasive Tooling Wear ---
+    // --- STEP 3: Consumables & Abrasive Tooling Wear (Batch / Per Job) ---
     const step3WheelWearCost = Number(Math.max(0, input.wheelWearCostPerJob || 0).toFixed(2));
     const step3DressingToolCost = Number(Math.max(0, input.dressingToolWearCost || 0).toFixed(2));
     const step3SundriesCost = Number(Math.max(0, input.consumableSundriesCost || 0).toFixed(2));
     const step3CoolantCost = Number(Math.max(0, input.coolantCostPerJob || 0).toFixed(2));
     const step3TotalConsumables = Number((step3WheelWearCost + step3DressingToolCost + step3SundriesCost + step3CoolantCost).toFixed(2));
 
-    // --- STEP 4: Quality Assurance & Overhead ---
+    // --- STEP 4: Quality Assurance & Overhead (Batch / Per Job) ---
     const qHours = Math.max(0, input.qcInspectionHours || 0);
     const qRate = Math.max(0, input.qcHourlyRate || 0);
     const step4QcCost = Number((qHours * qRate).toFixed(2));
@@ -1090,7 +1114,154 @@ export class CostSavingCalculationService {
       step5CostPerPiece,
       step5TotalNewToolEquivalentCost,
       step5NetCostSaving,
-      step5SavingPercentage
+      step5SavingPercentage,
+
+      effectiveMachineHours: mHours,
+      effectiveSetupHours: sHours,
+      effectiveDirectHours: dHours,
+      effectiveQcHours: qHours,
+      effectiveSkillGrade: input.skillGrade,
+      effectiveOvertimeCondition: input.overtimeCondition
+    };
+  }
+
+  /**
+   * Build a canonical TrueJobCostSimulationInput by combining an active TrueCostFactorProfile
+   * with job-specific hours, quantity, price, and optional per-job overrides.
+   * Ensures setupHours + directHours === machineRunningHours (total job hours) and keeps
+   * consumables (Step 3) and QC/overhead (Step 4) charged per job (batch).
+   */
+  public static buildTrueJobCostInputFromProfile(
+    profile: TrueCostFactorProfile,
+    options: {
+      totalHours?: number;
+      quantityPieces?: number;
+      newPurchasePricePerPiece?: number;
+      isScrapOrNonRegrindable?: boolean;
+      overrides?: JobCostOverrides;
+      isEmergency?: boolean;
+    }
+  ): TrueJobCostSimulationInput {
+    const fallbackTotalHours = Number(Math.max(0.01, (profile.setupLaborHours || 0) + (profile.directLaborHours || 0) || profile.defaultMachineHours || 1).toFixed(2));
+    const totalHours = options.totalHours !== undefined && Number.isFinite(options.totalHours) && options.totalHours > 0
+      ? Number(options.totalHours.toFixed(2))
+      : fallbackTotalHours;
+
+    const overrides = options.overrides || {};
+    const requestedSetup = overrides.setupLaborHours !== undefined && Number.isFinite(overrides.setupLaborHours)
+      ? Math.max(0, overrides.setupLaborHours)
+      : Math.max(0, profile.setupLaborHours || 0);
+
+    // Clamp setup so setup + direct always equals totalHours
+    const effectiveSetupHours = Number(Math.min(requestedSetup, totalHours).toFixed(2));
+    const effectiveDirectHours = Number(Math.max(0, totalHours - effectiveSetupHours).toFixed(2));
+
+    const effectiveSkillGrade: TechnicianSkillGrade = overrides.skillGrade || profile.skillGrade || 'GRADE_A';
+    const effectiveOvertimeCondition = overrides.overtimeCondition || profile.overtimeCondition || 'NORMAL';
+    const effectiveQcHours = overrides.qcInspectionHours !== undefined && Number.isFinite(overrides.qcInspectionHours)
+      ? Math.max(0, overrides.qcInspectionHours)
+      : Math.max(0, profile.qcInspectionHours || 0);
+
+    return {
+      machineAssetValueThb: Math.max(0, profile.machineAssetValueThb || 0),
+      usefulLifeHours: Math.max(1, profile.usefulLifeHours || 20000),
+      maintenanceReservePerHour: Math.max(0, profile.maintenanceReservePerHour || 0),
+      ratedPowerKw: Math.max(0, profile.ratedPowerKw || 0),
+      loadFactorPercent: Math.min(100, Math.max(0, profile.loadFactorPercent ?? 75)),
+      electricityPricePerKwh: Math.max(0, profile.electricityPricePerKwh || 0),
+      machineRunningHours: totalHours,
+
+      baseLaborRatePerHour: Math.max(0, profile.baseLaborRatePerHour || 0),
+      skillGrade: effectiveSkillGrade,
+      skillAllowances: profile.skillAllowances || DEFAULT_SKILL_ALLOWANCES,
+      overtimeCondition: effectiveOvertimeCondition,
+      setupLaborHours: effectiveSetupHours,
+      directLaborHours: effectiveDirectHours,
+      includesLaborInMachineRate: Boolean(profile.includesLaborInMachineRate),
+
+      wheelWearCostPerJob: Math.max(0, profile.wheelWearCostPerJob || 0),
+      dressingToolWearCost: Math.max(0, profile.dressingToolWearCost || 0),
+      consumableSundriesCost: Math.max(0, profile.consumableSundriesCost || 0),
+      coolantCostPerJob: Math.max(0, profile.coolantCostPerJob || 0),
+
+      qcInspectionHours: effectiveQcHours,
+      qcHourlyRate: Math.max(0, profile.qcHourlyRate || 0),
+      shopfloorOverheadFixedThb: Math.max(0, profile.shopfloorOverheadFixedThb || 0),
+
+      quantityPieces: Math.max(1, options.quantityPieces || 1),
+      newPurchasePricePerPiece: Math.max(0, options.newPurchasePricePerPiece || 0),
+      isScrapOrNonRegrindable: Boolean(options.isScrapOrNonRegrindable)
+    };
+  }
+
+  /**
+   * Preview the financial impact of a candidate TrueCostFactorProfile on all currently open queue tickets.
+   */
+  public static computeOpenQueueImpactPreview(
+    tickets: Array<{
+      id: string;
+      jobCode: string;
+      partName: string;
+      status: string;
+      isScrapped?: boolean;
+      isEmergency?: boolean;
+      laborHours?: number;
+      quantity?: number;
+      newPartPricePerUnit?: number;
+      totalTrueCost?: number;
+      costOverrides?: JobCostOverrides;
+      costBreakdownSnapshot?: TrueJobCostSimulationResult;
+    }>,
+    candidateProfile: TrueCostFactorProfile
+  ): OpenQueueImpactPreview {
+    const openTickets = tickets.filter(t => !t.isScrapped && isOpenQueueStatusForCostRecalc(t.status));
+    let oldTotalCost = 0;
+    let newTotalCost = 0;
+    const items: OpenQueueImpactItem[] = [];
+
+    for (const t of openTickets) {
+      const oldCost = Number((t.totalTrueCost ?? t.costBreakdownSnapshot?.step5GrandTotalJobCost ?? 0).toFixed(2));
+      const input = this.buildTrueJobCostInputFromProfile(candidateProfile, {
+        totalHours: t.laborHours !== undefined && t.laborHours > 0 ? t.laborHours : 1,
+        quantityPieces: Math.max(1, t.quantity || 1),
+        newPurchasePricePerPiece: Math.max(0, t.newPartPricePerUnit || 0),
+        isScrapOrNonRegrindable: false,
+        overrides: t.costOverrides,
+        isEmergency: Boolean(t.isEmergency)
+      });
+      const res = this.calculateTrueJobCostStepByStep(input);
+      const newCost = res.step5GrandTotalJobCost;
+      const deltaCost = Number((newCost - oldCost).toFixed(2));
+
+      oldTotalCost += oldCost;
+      newTotalCost += newCost;
+
+      if (Math.abs(deltaCost) >= 0.01) {
+        items.push({
+          ticketId: t.id,
+          jobCode: t.jobCode,
+          partName: t.partName,
+          status: t.status,
+          oldCost,
+          newCost,
+          deltaCost
+        });
+      }
+    }
+
+    oldTotalCost = Number(oldTotalCost.toFixed(2));
+    newTotalCost = Number(newTotalCost.toFixed(2));
+    const deltaCost = Number((newTotalCost - oldTotalCost).toFixed(2));
+    const deltaPercent = oldTotalCost > 0 ? Number(((deltaCost / oldTotalCost) * 100).toFixed(2)) : 0;
+
+    return {
+      totalOpenCount: openTickets.length,
+      affectedCount: items.length,
+      oldTotalCost,
+      newTotalCost,
+      deltaCost,
+      deltaPercent,
+      items
     };
   }
 }

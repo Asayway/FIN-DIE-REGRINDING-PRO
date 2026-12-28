@@ -1,6 +1,8 @@
 import * as XLSX from 'xlsx';
 import { ShotEntryRecord, ReplacementRecord, RegrindingRecord, LineActiveConfiguration } from '../types';
 import { storageService } from '../services/storageService';
+import { costSavingService } from '../services/costSavingService';
+import { CostSavingCalculationService } from '../services/costSavingCalculationService';
 import { findMatchingPartMaster, resolveCanonicalPartSpecs } from './partMasterUtils';
 import { getUnifiedStatusMeta, resolveUnifiedStatusKey } from './statusHelper';
 import { resolveRecordScrapValuation, getScrapClassificationLabel } from './scrapValuation';
@@ -278,7 +280,19 @@ export function exportRegrindingHistoryExcel(
       ? 0
       : rec.laborCostThb !== undefined
       ? rec.laborCostThb
-      : Math.round((laborMinutes / 60) * 180);
+      : rec.costBreakdownSnapshot?.step2TotalLaborCost !== undefined
+      ? rec.costBreakdownSnapshot.step2TotalLaborCost
+      : CostSavingCalculationService.calculateTrueJobCostStepByStep(
+          CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+            costSavingService.getActiveTrueCostProfile(),
+            {
+              totalHours: laborMinutes / 60,
+              quantityPieces: qty,
+              newPurchasePricePerPiece: 0,
+              overrides: rec.costOverrides
+            }
+          )
+        ).step2TotalLaborCost;
 
     const explicitNewPrice = Number(rec.replacementCostThb || rec.newPartPriceTotal || rec.newPartPriceThb || 0);
     const newPrice = explicitNewPrice > 0

@@ -3,6 +3,7 @@ import { jsPDF } from 'jspdf';
 export interface ManagementPdfKpiSummary {
   periodLabel: string;
   lineLabel: string;
+  categoryLabel?: string;
   generatedAt: string;
   totalNetSaving: number;
   savingPct: number;
@@ -47,6 +48,41 @@ export interface ManagementPdfLineRow {
   savingPct: number;
 }
 
+export interface ManagementPdfMonthlyRoiPoint {
+  month: number;
+  label: string;
+  jobs: number;
+  pieces: number;
+  newValue: number;
+  repairCost: number;
+  netSaving: number;
+  roiPct: number;
+}
+
+export interface ManagementPdfCategoryBreakdownRow {
+  category: string;
+  label: string;
+  jobs: number;
+  pieces: number;
+  newValue: number;
+  repairCost: number;
+  netSaving: number;
+  roiPct: number;
+  sharePct: number;
+}
+
+export interface ManagementPdfMonthlyRoiReport {
+  year: number;
+  totalNewValue: number;
+  totalRepairCost: number;
+  totalNetSaving: number;
+  annualRoiPct: number;
+  totalJobs: number;
+  totalPieces: number;
+  months: ManagementPdfMonthlyRoiPoint[];
+  categoryBreakdown: ManagementPdfCategoryBreakdownRow[];
+}
+
 export interface ManagementPdfReportPayload {
   lang?: 'EN' | 'TH' | 'DUAL';
   kpi: ManagementPdfKpiSummary;
@@ -57,6 +93,7 @@ export interface ManagementPdfReportPayload {
   topScrapped: Array<{ partName: string; scrapJobs: number; scrapPieces: number; lostValueThb: number; prematureLossThb?: number }>;
   topScrappedIsAllTime?: boolean;
   topReasons: Array<{ label: string; count: number; pct: number; repairCost: number }>;
+  monthlyRoiReport?: ManagementPdfMonthlyRoiReport;
 }
 
 const FONT_SANS = '"Plus Jakarta Sans", "Noto Sans Thai", "Tahoma", "Segoe UI", sans-serif';
@@ -144,12 +181,18 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
     y + 78
   );
 
+  const categorySegEn = payload.kpi.categoryLabel ? `   |   Category: ${payload.kpi.categoryLabel}` : '';
+  const categorySegTh = payload.kpi.categoryLabel ? `   |   หมวดหมู่: ${payload.kpi.categoryLabel}` : '';
   ctx.fillStyle = '#94a3b8';
   ctx.font = `500 18px ${FONT_SANS}`;
   ctx.fillText(
-    isEn
-      ? `Period: ${payload.kpi.periodLabel}   |   Line: ${payload.kpi.lineLabel}   |   Generated: ${payload.kpi.generatedAt}`
-      : `ช่วงเวลา: ${payload.kpi.periodLabel}   |   สายการผลิต: ${payload.kpi.lineLabel}   |   ออกรายงาน: ${payload.kpi.generatedAt}`,
+    truncateText(
+      ctx,
+      isEn
+        ? `Period: ${payload.kpi.periodLabel}   |   Line: ${payload.kpi.lineLabel}${categorySegEn}   |   Generated: ${payload.kpi.generatedAt}`
+        : `ช่วงเวลา: ${payload.kpi.periodLabel}   |   สายการผลิต: ${payload.kpi.lineLabel}${categorySegTh}   |   ออกรายงาน: ${payload.kpi.generatedAt}`,
+      CW - 56
+    ),
     M + 28,
     y + 108
   );
@@ -608,7 +651,8 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
     H - 36
   );
 
-  const pageLabel = 'Page 1 / 1';
+  const totalPages = payload.monthlyRoiReport ? 2 : 1;
+  const pageLabel = `Page 1 / ${totalPages}`;
   ctx.fillText(pageLabel, W - M - ctx.measureText(pageLabel).width, H - 36);
 
   const imgData = canvas.toDataURL('image/png', 1.0);
@@ -619,7 +663,520 @@ export function exportManagementReportPDF(payload: ManagementPdfReportPayload): 
   });
 
   doc.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+
+  if (payload.monthlyRoiReport) {
+    const page2Data = renderMonthlyRoiPagePng({
+      isEn,
+      lineLabel: payload.kpi.lineLabel,
+      categoryLabel: payload.kpi.categoryLabel || (isEn ? 'All Categories' : 'ทุกหมวดหมู่เครื่องมือ'),
+      generatedAt: payload.kpi.generatedAt,
+      report: payload.monthlyRoiReport
+    });
+    doc.addPage('a4', 'portrait');
+    doc.addImage(page2Data, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+  }
+
   const filename = `FinDie_Management_Report_${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(filename);
   return filename;
+}
+
+function drawRightText(ctx: CanvasRenderingContext2D, text: string, rightX: number, y: number) {
+  const w = ctx.measureText(text).width;
+  ctx.fillText(text, rightX - w, y);
+}
+
+function renderMonthlyRoiPagePng(params: {
+  isEn: boolean;
+  lineLabel: string;
+  categoryLabel: string;
+  generatedAt: string;
+  report: ManagementPdfMonthlyRoiReport;
+}): string {
+  const { isEn, lineLabel, categoryLabel, generatedAt, report } = params;
+  const W = 1588;
+  const H = 2246;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Unable to initialize canvas context for Page 2 ROI report.');
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  const M = 56;
+  const CW = W - M * 2;
+  let y = 52;
+
+  // ------------------------------------------------------------------
+  // 1. PAGE 2 HEADER BANNER
+  // ------------------------------------------------------------------
+  drawRoundedRect(ctx, M, y, CW, 128, 14, '#0f172a', '#1e293b', 2);
+
+  ctx.fillStyle = '#c084fc';
+  ctx.font = `700 18px ${FONT_MONO}`;
+  ctx.fillText('FIN DIE REGRIND PRO · 12-MONTH TOOLING COST & ROI SUMMARY', M + 28, y + 36);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 32px ${FONT_SANS}`;
+  ctx.fillText(
+    isEn
+      ? `12-Month Tooling Cost Trends & ROI Performance (${report.year})`
+      : `รายงานสรุปต้นทุนทูลลิ่งและผลตอบแทน ROI รอบ 12 เดือน (ปี ${report.year})`,
+    M + 28,
+    y + 78
+  );
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 18px ${FONT_SANS}`;
+  ctx.fillText(
+    truncateText(
+      ctx,
+      isEn
+        ? `Year: ${report.year}   |   Line: ${lineLabel}   |   Category: ${categoryLabel}   |   Generated: ${generatedAt}`
+        : `ปีรายงาน: ${report.year}   |   สายการผลิต: ${lineLabel}   |   หมวดหมู่: ${categoryLabel}   |   ออกรายงาน: ${generatedAt}`,
+      CW - 56
+    ),
+    M + 28,
+    y + 108
+  );
+
+  y += 150;
+
+  // ------------------------------------------------------------------
+  // 2. ANNUAL 12-MONTH KPI CARDS (4 COLUMNS)
+  // ------------------------------------------------------------------
+  const kpiGap = 18;
+  const kpiW = (CW - kpiGap * 3) / 4;
+  const kpiH = 148;
+  const savingPct = report.totalNewValue > 0 ? (report.totalNetSaving / report.totalNewValue) * 100 : 0;
+  const repairPct = report.totalNewValue > 0 ? (report.totalRepairCost / report.totalNewValue) * 100 : 0;
+
+  const annualCards = [
+    {
+      title: isEn ? '12M Net Cost Saving' : 'ยอดประหยัดสุทธิ 12 เดือน',
+      value: `฿${Math.round(report.totalNetSaving).toLocaleString()}`,
+      badge: `${savingPct.toFixed(1)}%`,
+      sub: isEn
+        ? `${report.totalJobs.toLocaleString()} Valid Jobs · ${report.totalPieces.toLocaleString()} Pcs`
+        : `${report.totalJobs.toLocaleString()} ใบงาน · ${report.totalPieces.toLocaleString()} ชิ้น`,
+      border: '#10b981',
+      valueColor: '#047857',
+      bg: '#f0fdf4'
+    },
+    {
+      title: isEn ? '12M New Value Avoided' : 'มูลค่าซื้อใหม่ที่ทดแทนทั้งปี',
+      value: `฿${Math.round(report.totalNewValue).toLocaleString()}`,
+      badge: `${report.year}`,
+      sub: isEn ? 'Replacement capital avoided' : 'งบจัดซื้อใหม่ที่ลดได้ตลอด 12 เดือน',
+      border: '#0284c7',
+      valueColor: '#0369a1',
+      bg: '#f0f9ff'
+    },
+    {
+      title: isEn ? '12M Actual Repair Cost' : 'ต้นทุนงานซ่อมจริง 12 เดือน',
+      value: `฿${Math.round(report.totalRepairCost).toLocaleString()}`,
+      badge: `${repairPct.toFixed(1)}%`,
+      sub: isEn ? 'Ratio vs. new purchase value' : 'สัดส่วนต้นทุนซ่อมเทียบซื้อใหม่',
+      border: '#d97706',
+      valueColor: '#b45309',
+      bg: '#fffbeb'
+    },
+    {
+      title: isEn ? 'Annual Tooling ROI %' : 'ผลตอบแทน ROI รวมทั้งปี',
+      value: `${report.annualRoiPct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`,
+      badge: isEn ? 'Net / Repair' : 'ประหยัด / ต้นทุน',
+      sub:
+        report.totalRepairCost > 0
+          ? isEn
+            ? `฿${(report.totalNetSaving / report.totalRepairCost).toFixed(1)} saved per ฿1 spent`
+            : `ประหยัด ฿${(report.totalNetSaving / report.totalRepairCost).toFixed(1)} ต่อต้นทุน ฿1`
+          : isEn
+          ? 'No repair cost logged'
+          : 'ยังไม่มีต้นทุนซ่อมในปีนี้',
+      border: '#9333ea',
+      valueColor: '#7e22ce',
+      bg: '#faf5ff'
+    }
+  ];
+
+  annualCards.forEach((c, idx) => {
+    const cx = M + idx * (kpiW + kpiGap);
+    drawRoundedRect(ctx, cx, y, kpiW, kpiH, 12, c.bg, c.border, 2);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `700 18px ${FONT_SANS}`;
+    ctx.fillText(truncateText(ctx, c.title, kpiW - 28), cx + 16, y + 32);
+
+    ctx.fillStyle = c.valueColor;
+    ctx.font = `700 32px ${FONT_MONO}`;
+    ctx.fillText(truncateText(ctx, c.value, kpiW - 28), cx + 16, y + 78);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.fillText(truncateText(ctx, c.badge, kpiW - 28), cx + 16, y + 106);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = `500 15.5px ${FONT_SANS}`;
+    ctx.fillText(truncateText(ctx, c.sub, kpiW - 28), cx + 16, y + 132);
+  });
+
+  y += kpiH + 22;
+
+  // ------------------------------------------------------------------
+  // 3. 12-MONTH COST TRENDS & ROI DUAL-AXIS LINE CHART
+  // ------------------------------------------------------------------
+  const chartH = 490;
+  drawRoundedRect(ctx, M, y, CW, chartH, 12, '#ffffff', '#cbd5e1', 1.5);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 21px ${FONT_SANS}`;
+  ctx.fillText(
+    isEn
+      ? `Monthly Tooling Cost Trends & ROI Trajectory (${report.year})`
+      : `กราฟแนวโน้มต้นทุนทูลลิ่งรายเดือน & ผลตอบแทน ROI (ปี ${report.year})`,
+    M + 24,
+    y + 36
+  );
+
+  // Legend row
+  const legendItems = [
+    { label: isEn ? 'New Value Avoided' : 'มูลค่าซื้อใหม่', color: '#0284c7', dashed: false },
+    { label: isEn ? 'Net Saving' : 'ยอดประหยัดสุทธิ', color: '#059669', dashed: false },
+    { label: isEn ? 'Repair Cost' : 'ต้นทุนซ่อมจริง', color: '#d97706', dashed: false },
+    { label: 'ROI %', color: '#7e22ce', dashed: true }
+  ];
+  let legX = M + CW - 24;
+  for (let i = legendItems.length - 1; i >= 0; i--) {
+    const item = legendItems[i];
+    ctx.font = `600 15px ${FONT_SANS}`;
+    const textW = ctx.measureText(item.label).width;
+    legX -= textW;
+    ctx.fillStyle = '#334155';
+    ctx.fillText(item.label, legX, y + 36);
+
+    legX -= 30;
+    ctx.save();
+    ctx.beginPath();
+    if (item.dashed) ctx.setLineDash([6, 4]);
+    ctx.moveTo(legX, y + 31);
+    ctx.lineTo(legX + 22, y + 31);
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.restore();
+    legX -= 22;
+  }
+
+  const px = M + 96;
+  const py = y + 74;
+  const pw = CW - 196;
+  const ph = chartH - 134;
+
+  const months = report.months;
+  const hasMonthlyData = months.some(m => m.jobs > 0 || m.newValue > 0 || m.repairCost > 0);
+  const maxCurrency = Math.max(
+    1000,
+    ...months.map(m => Math.max(m.newValue, m.netSaving, m.repairCost))
+  );
+  const maxRoi = Math.max(100, ...months.map(m => m.roiPct)) * 1.15;
+
+  // Horizontal grid + Left/Right Y-axes
+  for (let g = 0; g <= 4; g++) {
+    const gy = py + ph - (g / 4) * ph;
+    ctx.beginPath();
+    ctx.moveTo(px, gy);
+    ctx.lineTo(px + pw, gy);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const curVal = Math.round((maxCurrency * g) / 4);
+    const curStr =
+      curVal >= 1_000_000
+        ? `฿${(curVal / 1_000_000).toFixed(1)}M`
+        : curVal >= 1000
+        ? `฿${Math.round(curVal / 1000)}k`
+        : `฿${curVal}`;
+    ctx.fillStyle = '#475569';
+    ctx.font = `500 14px ${FONT_MONO}`;
+    drawRightText(ctx, curStr, px - 12, gy + 5);
+
+    const roiVal = Math.round((maxRoi * g) / 4);
+    ctx.fillStyle = '#7e22ce';
+    ctx.font = `600 14px ${FONT_MONO}`;
+    ctx.fillText(`${roiVal}%`, px + pw + 12, gy + 5);
+  }
+
+  if (hasMonthlyData && months.length > 0) {
+    const stepX = months.length > 1 ? pw / (months.length - 1) : pw / 2;
+
+    const drawMetricLine = (
+      getVal: (m: ManagementPdfMonthlyRoiPoint) => number,
+      maxVal: number,
+      color: string,
+      width: number,
+      dashed = false,
+      showRoiText = false
+    ) => {
+      ctx.save();
+      ctx.beginPath();
+      if (dashed) ctx.setLineDash([8, 5]);
+      months.forEach((m, idx) => {
+        const cx = px + idx * stepX;
+        const cy = py + ph - (Math.max(0, getVal(m)) / maxVal) * ph;
+        if (idx === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+      ctx.restore();
+
+      months.forEach((m, idx) => {
+        const cx = px + idx * stepX;
+        const val = Math.max(0, getVal(m));
+        const cy = py + ph - (val / maxVal) * ph;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        if (showRoiText && m.jobs > 0) {
+          ctx.fillStyle = '#6b21a8';
+          ctx.font = `700 13.5px ${FONT_MONO}`;
+          const lbl = `${Math.round(m.roiPct)}%`;
+          const lblW = ctx.measureText(lbl).width;
+          const lblX = idx === 0 ? cx : idx === months.length - 1 ? cx - lblW : cx - lblW / 2;
+          const lblY = cy < py + 24 ? cy + 18 : cy - 10;
+          ctx.fillText(lbl, lblX, lblY);
+        }
+      });
+    };
+
+    drawMetricLine(m => m.newValue, maxCurrency, '#0284c7', 3);
+    drawMetricLine(m => m.repairCost, maxCurrency, '#d97706', 3);
+    drawMetricLine(m => m.netSaving, maxCurrency, '#059669', 3.5);
+    drawMetricLine(m => m.roiPct, maxRoi, '#7e22ce', 3, true, true);
+
+    // X-axis month labels
+    months.forEach((m, idx) => {
+      const cx = px + idx * stepX;
+      ctx.fillStyle = '#334155';
+      ctx.font = `600 15px ${FONT_SANS}`;
+      const mw = ctx.measureText(m.label).width;
+      ctx.fillText(m.label, cx - mw / 2, py + ph + 28);
+    });
+  } else {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `500 19px ${FONT_SANS}`;
+    const emptyMsg = isEn
+      ? `No repair logs recorded in ${report.year} for selected filters`
+      : `ยังไม่มีข้อมูลงานซ่อมในปี ${report.year} ตามตัวกรองที่เลือก`;
+    ctx.fillText(emptyMsg, px + (pw - ctx.measureText(emptyMsg).width) / 2, py + ph / 2);
+  }
+
+  y += chartH + 22;
+
+  // ------------------------------------------------------------------
+  // 4. 12-MONTH FINANCIAL LEDGER TABLE (JAN - DEC + TOTAL)
+  // ------------------------------------------------------------------
+  const tableH = 682;
+  drawRoundedRect(ctx, M, y, CW, tableH, 12, '#ffffff', '#cbd5e1', 1.5);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 20px ${FONT_SANS}`;
+  ctx.fillText(
+    isEn
+      ? `Monthly Financial Breakdown (${report.months[0]?.label || 'Jan'} – ${report.months[11]?.label || 'Dec'} ${report.year})`
+      : `ตารางสรุปต้นทุนและผลตอบแทนรายเดือน (ม.ค. – ธ.ค. ${report.year})`,
+    M + 24,
+    y + 34
+  );
+
+  const mColMonthX = M + 28;
+  const mColJobsX = M + 290;
+  const mColPcsX = M + 430;
+  const mColNewX = M + 690;
+  const mColRepairX = M + 940;
+  const mColSavingX = M + 1210;
+  const mColRoiX = M + CW - 28;
+
+  const mHeaderY = y + 52;
+  drawRoundedRect(ctx, M + 16, mHeaderY, CW - 32, 38, 6, '#0f172a');
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 15px ${FONT_SANS}`;
+  ctx.fillText(isEn ? 'Month' : 'เดือน', mColMonthX, mHeaderY + 25);
+  drawRightText(ctx, isEn ? 'Jobs' : 'ใบงาน', mColJobsX, mHeaderY + 25);
+  drawRightText(ctx, isEn ? 'Pieces' : 'ชิ้นงาน (EA)', mColPcsX, mHeaderY + 25);
+  drawRightText(ctx, isEn ? 'New Value Avoided (฿)' : 'มูลค่าซื้อใหม่ (฿)', mColNewX, mHeaderY + 25);
+  drawRightText(ctx, isEn ? 'Repair Cost (฿)' : 'ต้นทุนซ่อมจริง (฿)', mColRepairX, mHeaderY + 25);
+  drawRightText(ctx, isEn ? 'Net Saving (฿)' : 'ยอดประหยัดสุทธิ (฿)', mColSavingX, mHeaderY + 25);
+  drawRightText(ctx, 'ROI %', mColRoiX, mHeaderY + 25);
+
+  const mRowH = 42.5;
+  report.months.slice(0, 12).forEach((m, idx) => {
+    const ry = mHeaderY + 42 + idx * mRowH;
+    if (idx % 2 === 1) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(M + 16, ry, CW - 32, mRowH - 2);
+    }
+
+    const active = m.jobs > 0;
+    ctx.fillStyle = active ? '#0f172a' : '#94a3b8';
+    ctx.font = `600 16px ${FONT_SANS}`;
+    ctx.fillText(`${m.label} ${report.year}`, mColMonthX, ry + 27);
+
+    ctx.font = `600 16px ${FONT_MONO}`;
+    ctx.fillStyle = active ? '#334155' : '#cbd5e1';
+    drawRightText(ctx, active ? m.jobs.toLocaleString() : '—', mColJobsX, ry + 27);
+    drawRightText(ctx, active ? m.pieces.toLocaleString() : '—', mColPcsX, ry + 27);
+
+    ctx.fillStyle = active ? '#0369a1' : '#cbd5e1';
+    drawRightText(ctx, active ? `฿${Math.round(m.newValue).toLocaleString()}` : '—', mColNewX, ry + 27);
+
+    ctx.fillStyle = active ? '#b45309' : '#cbd5e1';
+    drawRightText(ctx, active ? `฿${Math.round(m.repairCost).toLocaleString()}` : '—', mColRepairX, ry + 27);
+
+    ctx.fillStyle = active ? '#047857' : '#cbd5e1';
+    ctx.font = active ? `700 16px ${FONT_MONO}` : `500 16px ${FONT_MONO}`;
+    drawRightText(ctx, active ? `฿${Math.round(m.netSaving).toLocaleString()}` : '—', mColSavingX, ry + 27);
+
+    ctx.fillStyle = active ? '#7e22ce' : '#cbd5e1';
+    drawRightText(ctx, active ? `${m.roiPct.toFixed(1)}%` : '—', mColRoiX, ry + 27);
+  });
+
+  // Total Row
+  const totalY = mHeaderY + 42 + 12 * mRowH + 8;
+  drawRoundedRect(ctx, M + 16, totalY, CW - 32, 48, 8, '#f0fdf4', '#10b981', 1.5);
+  ctx.fillStyle = '#065f46';
+  ctx.font = `700 17px ${FONT_SANS}`;
+  ctx.fillText(isEn ? `Annual Total (${report.year})` : `รวมตลอดปี ${report.year}`, mColMonthX, totalY + 31);
+
+  ctx.font = `700 17px ${FONT_MONO}`;
+  ctx.fillStyle = '#0f172a';
+  drawRightText(ctx, report.totalJobs.toLocaleString(), mColJobsX, totalY + 31);
+  drawRightText(ctx, report.totalPieces.toLocaleString(), mColPcsX, totalY + 31);
+  ctx.fillStyle = '#0369a1';
+  drawRightText(ctx, `฿${Math.round(report.totalNewValue).toLocaleString()}`, mColNewX, totalY + 31);
+  ctx.fillStyle = '#b45309';
+  drawRightText(ctx, `฿${Math.round(report.totalRepairCost).toLocaleString()}`, mColRepairX, totalY + 31);
+  ctx.fillStyle = '#047857';
+  drawRightText(ctx, `฿${Math.round(report.totalNetSaving).toLocaleString()}`, mColSavingX, totalY + 31);
+  ctx.fillStyle = '#7e22ce';
+  drawRightText(ctx, `${report.annualRoiPct.toFixed(1)}%`, mColRoiX, totalY + 31);
+
+  y += tableH + 22;
+
+  // ------------------------------------------------------------------
+  // 5. TOOLING CATEGORY COST & ROI BREAKDOWN
+  // ------------------------------------------------------------------
+  const catH = H - y - 78;
+  drawRoundedRect(ctx, M, y, CW, catH, 12, '#ffffff', '#cbd5e1', 1.5);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 20px ${FONT_SANS}`;
+  ctx.fillText(
+    isEn
+      ? `Tooling Category Cost & ROI Breakdown (${report.year})`
+      : `สรุปต้นทุนและผลตอบแทน ROI แยกตามหมวดหมู่เครื่องมือ (ปี ${report.year})`,
+    M + 24,
+    y + 34
+  );
+
+  const cColCatX = M + 28;
+  const cColJobsX = M + 315;
+  const cColPcsX = M + 440;
+  const cColNewX = M + 665;
+  const cColRepairX = M + 885;
+  const cColSavingX = M + 1115;
+  const cColRoiX = M + 1255;
+  const cColShareBarX = M + 1280;
+  const cShareBarW = M + CW - 28 - cColShareBarX;
+
+  const cHeaderY = y + 52;
+  drawRoundedRect(ctx, M + 16, cHeaderY, CW - 32, 36, 6, '#f1f5f9');
+  ctx.fillStyle = '#334155';
+  ctx.font = `700 15px ${FONT_SANS}`;
+  ctx.fillText(isEn ? 'Tooling Category' : 'หมวดหมู่เครื่องมือ', cColCatX, cHeaderY + 24);
+  drawRightText(ctx, isEn ? 'Jobs' : 'ใบงาน', cColJobsX, cHeaderY + 24);
+  drawRightText(ctx, isEn ? 'Pieces' : 'ชิ้น', cColPcsX, cHeaderY + 24);
+  drawRightText(ctx, isEn ? 'New Value (฿)' : 'ซื้อใหม่ (฿)', cColNewX, cHeaderY + 24);
+  drawRightText(ctx, isEn ? 'Repair (฿)' : 'ต้นทุนซ่อม (฿)', cColRepairX, cHeaderY + 24);
+  drawRightText(ctx, isEn ? 'Net Saving (฿)' : 'ประหยัด (฿)', cColSavingX, cHeaderY + 24);
+  drawRightText(ctx, 'ROI %', cColRoiX, cHeaderY + 24);
+  ctx.fillText(isEn ? 'Share' : 'สัดส่วน', cColShareBarX, cHeaderY + 24);
+
+  const cats = report.categoryBreakdown;
+  if (cats.length === 0) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `500 17px ${FONT_SANS}`;
+    ctx.fillText(
+      isEn ? 'No category metrics recorded for this year' : 'ไม่มีข้อมูลหมวดหมู่เครื่องมือในปีที่เลือก',
+      cColCatX,
+      cHeaderY + 86
+    );
+  } else {
+    const cRowH = Math.min(68, Math.floor((catH - 108) / Math.max(1, cats.length)));
+    cats.slice(0, 5).forEach((cat, idx) => {
+      const ry = cHeaderY + 44 + idx * cRowH;
+      if (idx % 2 === 1) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(M + 16, ry, CW - 32, cRowH - 4);
+      }
+      const active = cat.jobs > 0;
+      ctx.fillStyle = active ? '#0f172a' : '#94a3b8';
+      ctx.font = `700 16.5px ${FONT_SANS}`;
+      ctx.fillText(truncateText(ctx, cat.label, 210), cColCatX, ry + Math.round(cRowH * 0.54));
+
+      ctx.font = `600 16px ${FONT_MONO}`;
+      ctx.fillStyle = active ? '#334155' : '#cbd5e1';
+      drawRightText(ctx, active ? cat.jobs.toLocaleString() : '0', cColJobsX, ry + Math.round(cRowH * 0.54));
+      drawRightText(ctx, active ? cat.pieces.toLocaleString() : '0', cColPcsX, ry + Math.round(cRowH * 0.54));
+      ctx.fillStyle = active ? '#0369a1' : '#cbd5e1';
+      drawRightText(ctx, `฿${Math.round(cat.newValue).toLocaleString()}`, cColNewX, ry + Math.round(cRowH * 0.54));
+      ctx.fillStyle = active ? '#b45309' : '#cbd5e1';
+      drawRightText(ctx, `฿${Math.round(cat.repairCost).toLocaleString()}`, cColRepairX, ry + Math.round(cRowH * 0.54));
+      ctx.fillStyle = active ? '#047857' : '#cbd5e1';
+      drawRightText(ctx, `฿${Math.round(cat.netSaving).toLocaleString()}`, cColSavingX, ry + Math.round(cRowH * 0.54));
+      ctx.fillStyle = active ? '#7e22ce' : '#cbd5e1';
+      drawRightText(ctx, active ? `${cat.roiPct.toFixed(1)}%` : '—', cColRoiX, ry + Math.round(cRowH * 0.54));
+
+      // Saving Share % + bar
+      const barY = ry + Math.round(cRowH * 0.45);
+      const fillW = Math.round((Math.min(100, Math.max(0, cat.sharePct)) / 100) * Math.max(40, cShareBarW - 60));
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(cColShareBarX, barY, Math.max(40, cShareBarW - 60), 10);
+      if (fillW > 0) {
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(cColShareBarX, barY, fillW, 10);
+      }
+      ctx.fillStyle = active ? '#0f172a' : '#94a3b8';
+      ctx.font = `600 14px ${FONT_MONO}`;
+      drawRightText(ctx, `${cat.sharePct.toFixed(0)}%`, M + CW - 28, barY + 9);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 6. PAGE 2 FOOTER
+  // ------------------------------------------------------------------
+  ctx.fillStyle = '#64748b';
+  ctx.font = `500 15px ${FONT_SANS}`;
+  ctx.fillText(
+    isEn
+      ? 'FinDie Regrind Pro — 12-Month Tooling Cost & ROI Summary (Calculated from Live Regrinding Logs)'
+      : 'FinDie Regrind Pro — รายงานสรุปต้นทุนทูลลิ่งและ ROI รอบ 12 เดือน (คำนวณจากประวัติงานซ่อมจริงในระบบ)',
+    M,
+    H - 36
+  );
+  const p2Label = 'Page 2 / 2';
+  ctx.fillText(p2Label, W - M - ctx.measureText(p2Label).width, H - 36);
+
+  return canvas.toDataURL('image/png', 1.0);
 }

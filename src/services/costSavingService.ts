@@ -6,18 +6,22 @@ import {
   CostDashboardFilter,
   CostSummaryMetrics,
   PriceRevisionHistoryEntry,
-  PartCategoryType
+  PartCategoryType,
+  TrueCostFactorProfile,
+  TrueCostFactorRevisionEntry
 } from '../types/costSaving';
 import { safeStorage } from './safeStorage';
 import { storageService } from './storageService';
 import { MOLD_DIE_MASTER_ITEMS_2025 } from '../data/moldDieMasterData';
-import { CostSavingCalculationService } from './costSavingCalculationService';
+import { CostSavingCalculationService, DEFAULT_SKILL_ALLOWANCES } from './costSavingCalculationService';
 import { resolveCanonicalPartSpecs, findMatchingCostMaster } from '../utils/partMasterUtils';
 import * as XLSX from 'xlsx';
 
 const STORAGE_KEYS = {
   PART_COST_MASTERS: 'fin_die_part_cost_masters_v1',
   COST_RATE_MASTERS: 'fin_die_cost_rate_masters_v1',
+  TRUE_COST_PROFILES: 'fin_die_true_cost_profiles_v1',
+  ACTIVE_TRUE_COST_PROFILE_ID: 'fin_die_active_true_cost_profile_id_v1',
   REGRIND_TRANSACTIONS: 'fin_die_regrind_transactions_v1'
 };
 
@@ -31,7 +35,13 @@ class CostSavingService {
     try {
       storageService.subscribe(() => this.notify());
       safeStorage.onRemoteChange(keys => {
-        if (keys.some(k => k.startsWith('fin_die_part_cost_') || k.startsWith('fin_die_cost_rate_') || k.startsWith('fin_die_regrind_transactions_'))) {
+        if (keys.some(k =>
+          k.startsWith('fin_die_part_cost_') ||
+          k.startsWith('fin_die_cost_rate_') ||
+          k.startsWith('fin_die_true_cost_') ||
+          k.startsWith('fin_die_active_true_cost_') ||
+          k.startsWith('fin_die_regrind_transactions_')
+        )) {
           this.notify();
         }
       });
@@ -67,6 +77,15 @@ class CostSavingService {
       if (!safeStorage.getItem(STORAGE_KEYS.COST_RATE_MASTERS)) {
         const initialRates = this.generateInitialCostRateMasters();
         safeStorage.setItem(STORAGE_KEYS.COST_RATE_MASTERS, JSON.stringify(initialRates));
+      }
+
+      if (!safeStorage.getItem(STORAGE_KEYS.TRUE_COST_PROFILES)) {
+        const initialProfiles = this.generateInitialTrueCostProfiles();
+        safeStorage.setItem(STORAGE_KEYS.TRUE_COST_PROFILES, JSON.stringify(initialProfiles));
+      }
+
+      if (!safeStorage.getItem(STORAGE_KEYS.ACTIVE_TRUE_COST_PROFILE_ID)) {
+        safeStorage.setItem(STORAGE_KEYS.ACTIVE_TRUE_COST_PROFILE_ID, 'profile-weekday-ot');
       }
 
       if (!safeStorage.getItem(STORAGE_KEYS.REGRIND_TRANSACTIONS)) {
@@ -340,6 +359,344 @@ class CostSavingService {
       return { success: true, message: `เปลี่ยนสถานะ "${list[idx].machineName}" เรียบร้อยแล้ว` };
     } catch (err: any) {
       return { success: false, message: `ข้อผิดพลาด: ${err.message}` };
+    }
+  }
+
+  // =========================================================================
+  // True Cost Factor Profiles (Single Source of Truth — Central JSON DB)
+  // =========================================================================
+
+  private generateInitialTrueCostProfiles(): TrueCostFactorProfile[] {
+    const now = '2025-01-01T08:00:00Z';
+    const baseCommon = {
+      machineAssetValueThb: 2400000,
+      usefulLifeHours: 20000,
+      maintenanceReservePerHour: 35,
+      ratedPowerKw: 15.0,
+      loadFactorPercent: 75,
+      electricityPricePerKwh: 4.5,
+      defaultMachineHours: 1.5,
+      baseLaborRatePerHour: 85,
+      skillGrade: 'GRADE_A' as const,
+      skillAllowances: { ...DEFAULT_SKILL_ALLOWANCES },
+      setupLaborHours: 0.5,
+      directLaborHours: 1.0,
+      includesLaborInMachineRate: false,
+      wheelWearCostPerJob: 25,
+      dressingToolWearCost: 10,
+      consumableSundriesCost: 12.39,
+      coolantCostPerJob: 10,
+      qcInspectionHours: 0.25,
+      qcHourlyRate: 120,
+      shopfloorOverheadFixedThb: 50,
+      updatedBy: 'Cost Engineer',
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const makeSeedRevision = (profile: Omit<TrueCostFactorProfile, 'revisionHistory'>, summary: string): TrueCostFactorRevisionEntry => {
+      const calc = CostSavingCalculationService.calculateTrueJobCostStepByStep(
+        CostSavingCalculationService.buildTrueJobCostInputFromProfile(
+          { ...profile, revisionHistory: [] },
+          { totalHours: profile.defaultMachineHours, quantityPieces: 1, newPurchasePricePerPiece: 0 }
+        )
+      );
+      return {
+        id: `REV-${profile.id}-001`,
+        revisionDate: now,
+        changedBy: 'Cost Engineer',
+        summary,
+        totalMachineRatePerHour: calc.totalMachineRatePerHour,
+        effectiveOtRatePerHour: calc.effectiveOtRatePerHour,
+        batchConsumablesTotal: calc.step3TotalConsumables,
+        batchQcAndOverheadTotal: calc.step4TotalQcAndOverhead
+      };
+    };
+
+    const weekdayOt: Omit<TrueCostFactorProfile, 'revisionHistory'> = {
+      ...baseCommon,
+      id: 'profile-weekday-ot',
+      name: 'ค่ามาตรฐานหน้างาน (OT 1.5x)',
+      description: 'โปรไฟล์ตั้งต้นโรงซ่อม OKAMOTO #1 ช่าง Senior + OT วันธรรมดา 1.5x',
+      isDefault: true,
+      isSystemPreset: true,
+      overtimeCondition: 'OT_1_5X'
+    };
+
+    const normalShift: Omit<TrueCostFactorProfile, 'revisionHistory'> = {
+      ...baseCommon,
+      id: 'profile-normal-shift',
+      name: 'กะปกติ (1.0x)',
+      description: 'อัตราค่าแรงเวลางานปกติ ไม่มีค่าล่วงเวลา',
+      isDefault: false,
+      isSystemPreset: true,
+      overtimeCondition: 'NORMAL'
+    };
+
+    const holidayOt: Omit<TrueCostFactorProfile, 'revisionHistory'> = {
+      ...baseCommon,
+      id: 'profile-holiday-ot',
+      name: 'กะวันหยุด (OT 2.0x)',
+      description: 'ทำงานล่วงเวลาวันหยุดเสาร์-อาทิตย์ 2.0x',
+      isDefault: false,
+      isSystemPreset: true,
+      overtimeCondition: 'OT_2_0X'
+    };
+
+    const heavyForming: Omit<TrueCostFactorProfile, 'revisionHistory'> = {
+      ...baseCommon,
+      id: 'profile-heavy-forming',
+      name: 'งานฟอร์มมิ่งหนัก (Master)',
+      description: 'งานละเอียดสูง ใช้เครื่องกำลังไฟสูง ช่าง Master + หินเจียรหนัก',
+      isDefault: false,
+      isSystemPreset: true,
+      machineAssetValueThb: 3800000,
+      usefulLifeHours: 24000,
+      maintenanceReservePerHour: 55,
+      ratedPowerKw: 22.0,
+      loadFactorPercent: 80,
+      defaultMachineHours: 3.5,
+      baseLaborRatePerHour: 120,
+      skillGrade: 'GRADE_S',
+      overtimeCondition: 'OT_1_5X',
+      setupLaborHours: 1.0,
+      directLaborHours: 2.5,
+      wheelWearCostPerJob: 95,
+      dressingToolWearCost: 35,
+      consumableSundriesCost: 45,
+      coolantCostPerJob: 40,
+      qcInspectionHours: 0.5
+    };
+
+    return [
+      { ...weekdayOt, revisionHistory: [makeSeedRevision(weekdayOt, 'Initial baseline profile')] },
+      { ...normalShift, revisionHistory: [makeSeedRevision(normalShift, 'Initial normal shift preset')] },
+      { ...holidayOt, revisionHistory: [makeSeedRevision(holidayOt, 'Initial weekend OT preset')] },
+      { ...heavyForming, revisionHistory: [makeSeedRevision(heavyForming, 'Initial heavy forming preset')] }
+    ];
+  }
+
+  private normalizeTrueCostProfile(raw: Partial<TrueCostFactorProfile>): TrueCostFactorProfile {
+    const now = new Date().toISOString();
+    const skillAllowances = {
+      GRADE_C: Math.max(0, Number(raw.skillAllowances?.GRADE_C ?? DEFAULT_SKILL_ALLOWANCES.GRADE_C)),
+      GRADE_B: Math.max(0, Number(raw.skillAllowances?.GRADE_B ?? DEFAULT_SKILL_ALLOWANCES.GRADE_B)),
+      GRADE_A: Math.max(0, Number(raw.skillAllowances?.GRADE_A ?? DEFAULT_SKILL_ALLOWANCES.GRADE_A)),
+      GRADE_S: Math.max(0, Number(raw.skillAllowances?.GRADE_S ?? DEFAULT_SKILL_ALLOWANCES.GRADE_S))
+    };
+    const setupLaborHours = Math.max(0, Number(raw.setupLaborHours ?? 0.5));
+    const directLaborHours = Math.max(0, Number(raw.directLaborHours ?? 1.0));
+    const defaultMachineHours = Number(Math.max(0.01, raw.defaultMachineHours ?? (setupLaborHours + directLaborHours)).toFixed(2));
+
+    return {
+      id: raw.id || `profile-${Date.now()}`,
+      name: (raw.name || 'โปรไฟล์ต้นทุน').trim(),
+      description: raw.description || '',
+      isDefault: Boolean(raw.isDefault),
+      isSystemPreset: Boolean(raw.isSystemPreset),
+
+      machineAssetValueThb: Math.max(0, Number(raw.machineAssetValueThb ?? 2400000)),
+      usefulLifeHours: Math.max(1, Number(raw.usefulLifeHours ?? 20000)),
+      maintenanceReservePerHour: Math.max(0, Number(raw.maintenanceReservePerHour ?? 35)),
+      ratedPowerKw: Math.max(0, Number(raw.ratedPowerKw ?? 15)),
+      loadFactorPercent: Math.min(100, Math.max(0, Number(raw.loadFactorPercent ?? 75))),
+      electricityPricePerKwh: Math.max(0, Number(raw.electricityPricePerKwh ?? 4.5)),
+      defaultMachineHours,
+
+      baseLaborRatePerHour: Math.max(0, Number(raw.baseLaborRatePerHour ?? 85)),
+      skillGrade: raw.skillGrade || 'GRADE_A',
+      skillAllowances,
+      overtimeCondition: raw.overtimeCondition || 'NORMAL',
+      setupLaborHours,
+      directLaborHours,
+      includesLaborInMachineRate: Boolean(raw.includesLaborInMachineRate),
+
+      wheelWearCostPerJob: Math.max(0, Number(raw.wheelWearCostPerJob ?? 25)),
+      dressingToolWearCost: Math.max(0, Number(raw.dressingToolWearCost ?? 10)),
+      consumableSundriesCost: Math.max(0, Number(raw.consumableSundriesCost ?? 12.39)),
+      coolantCostPerJob: Math.max(0, Number(raw.coolantCostPerJob ?? 10)),
+
+      qcInspectionHours: Math.max(0, Number(raw.qcInspectionHours ?? 0.25)),
+      qcHourlyRate: Math.max(0, Number(raw.qcHourlyRate ?? 120)),
+      shopfloorOverheadFixedThb: Math.max(0, Number(raw.shopfloorOverheadFixedThb ?? 50)),
+
+      updatedBy: raw.updatedBy || 'Cost Engineer',
+      createdAt: raw.createdAt || now,
+      updatedAt: raw.updatedAt || now,
+      revisionHistory: Array.isArray(raw.revisionHistory) ? raw.revisionHistory : []
+    };
+  }
+
+  public getTrueCostProfiles(): TrueCostFactorProfile[] {
+    try {
+      const raw = safeStorage.getItem(STORAGE_KEYS.TRUE_COST_PROFILES);
+      if (!raw) {
+        return this.generateInitialTrueCostProfiles();
+      }
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return this.generateInitialTrueCostProfiles();
+      }
+      return parsed.map(p => this.normalizeTrueCostProfile(p));
+    } catch {
+      return this.generateInitialTrueCostProfiles();
+    }
+  }
+
+  public getActiveTrueCostProfileId(): string {
+    const profiles = this.getTrueCostProfiles();
+    const storedId = safeStorage.getItem(STORAGE_KEYS.ACTIVE_TRUE_COST_PROFILE_ID);
+    if (storedId && profiles.some(p => p.id === storedId)) return storedId;
+    const defaultProfile = profiles.find(p => p.isDefault) || profiles[0];
+    return defaultProfile.id;
+  }
+
+  public getActiveTrueCostProfile(): TrueCostFactorProfile {
+    const profiles = this.getTrueCostProfiles();
+    const activeId = this.getActiveTrueCostProfileId();
+    return profiles.find(p => p.id === activeId) || profiles[0];
+  }
+
+  private syncSummaryCostRateFromProfile(profile: TrueCostFactorProfile, reason: string) {
+    try {
+      const calc = CostSavingCalculationService.calculateTrueJobCostStepByStep(
+        CostSavingCalculationService.buildTrueJobCostInputFromProfile(profile, {
+          totalHours: profile.defaultMachineHours,
+          quantityPieces: 1,
+          newPurchasePricePerPiece: 0
+        })
+      );
+      const rates = this.getCostRateMasters();
+      const target = rates.find(r => r.machineId === 'GRIND-01') || rates[0];
+      if (!target) return;
+      const machineHours = Math.max(0.01, profile.defaultMachineHours || 1);
+      const updatedRate: CostRateMasterItem = {
+        ...target,
+        machineCostRatePerHour: calc.totalMachineRatePerHour,
+        operatorLaborRatePerHour: calc.effectiveOtRatePerHour,
+        consumablesCostRatePerHour: Number((calc.step3TotalConsumables / machineHours).toFixed(2)),
+        consumablesFixedCostPerJob: calc.step3TotalConsumables,
+        qcCostRatePerHour: profile.qcHourlyRate,
+        includesLaborInMachineRate: profile.includesLaborInMachineRate,
+        ratedPowerKw: profile.ratedPowerKw,
+        loadFactorPercent: profile.loadFactorPercent,
+        electricityPricePerKwh: profile.electricityPricePerKwh,
+        maintenanceCostPerHour: profile.maintenanceReservePerHour,
+        updatedBy: profile.updatedBy || 'Cost Engineer',
+        updatedAt: new Date().toISOString()
+      };
+      this.saveCostRateMaster(updatedRate, profile.updatedBy || 'Cost Engineer', reason);
+    } catch (e) {
+      console.warn('Failed to sync GRIND-01 summary rate from profile:', e);
+    }
+  }
+
+  public saveTrueCostProfile(
+    profile: TrueCostFactorProfile,
+    options?: {
+      makeActive?: boolean;
+      revisionSummary?: string;
+      updatedBy?: string;
+    }
+  ): { success: boolean; message: string; profile?: TrueCostFactorProfile } {
+    try {
+      const list = this.getTrueCostProfiles();
+      const normalized = this.normalizeTrueCostProfile(profile);
+      const now = new Date().toISOString();
+      const calc = CostSavingCalculationService.calculateTrueJobCostStepByStep(
+        CostSavingCalculationService.buildTrueJobCostInputFromProfile(normalized, {
+          totalHours: normalized.defaultMachineHours,
+          quantityPieces: 1,
+          newPurchasePricePerPiece: 0
+        })
+      );
+      const revEntry: TrueCostFactorRevisionEntry = {
+        id: `REV-${Date.now()}`,
+        revisionDate: now,
+        changedBy: options?.updatedBy || normalized.updatedBy || 'Cost Engineer',
+        summary: options?.revisionSummary || `Updated factors (${normalized.name})`,
+        totalMachineRatePerHour: calc.totalMachineRatePerHour,
+        effectiveOtRatePerHour: calc.effectiveOtRatePerHour,
+        batchConsumablesTotal: calc.step3TotalConsumables,
+        batchQcAndOverheadTotal: calc.step4TotalQcAndOverhead
+      };
+
+      const existingIdx = list.findIndex(p => p.id === normalized.id);
+      let savedProfile: TrueCostFactorProfile;
+      if (existingIdx >= 0) {
+        savedProfile = {
+          ...normalized,
+          updatedBy: options?.updatedBy || normalized.updatedBy || 'Cost Engineer',
+          updatedAt: now,
+          revisionHistory: [revEntry, ...(list[existingIdx].revisionHistory || [])].slice(0, 30)
+        };
+        list[existingIdx] = savedProfile;
+      } else {
+        savedProfile = {
+          ...normalized,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: options?.updatedBy || normalized.updatedBy || 'Cost Engineer',
+          revisionHistory: [revEntry]
+        };
+        list.push(savedProfile);
+      }
+
+      if (options?.makeActive) {
+        for (const p of list) {
+          p.isDefault = p.id === savedProfile.id;
+        }
+        safeStorage.setItem(STORAGE_KEYS.ACTIVE_TRUE_COST_PROFILE_ID, savedProfile.id);
+      }
+
+      safeStorage.setItem(STORAGE_KEYS.TRUE_COST_PROFILES, JSON.stringify(list));
+
+      if (options?.makeActive || savedProfile.id === this.getActiveTrueCostProfileId()) {
+        this.syncSummaryCostRateFromProfile(savedProfile, revEntry.summary);
+      }
+
+      this.notify();
+      return { success: true, message: `บันทึกโปรไฟล์ "${savedProfile.name}" สำเร็จ`, profile: savedProfile };
+    } catch (err: any) {
+      return { success: false, message: `บันทึกโปรไฟล์ไม่สำเร็จ: ${err.message}` };
+    }
+  }
+
+  public setActiveTrueCostProfile(id: string): { success: boolean; message: string; profile?: TrueCostFactorProfile } {
+    try {
+      const list = this.getTrueCostProfiles();
+      const target = list.find(p => p.id === id);
+      if (!target) return { success: false, message: 'ไม่พบโปรไฟล์ที่เลือก' };
+
+      const updated = list.map(p => ({ ...p, isDefault: p.id === id }));
+      safeStorage.setItem(STORAGE_KEYS.TRUE_COST_PROFILES, JSON.stringify(updated));
+      safeStorage.setItem(STORAGE_KEYS.ACTIVE_TRUE_COST_PROFILE_ID, id);
+      const activeTarget = updated.find(p => p.id === id)!;
+      this.syncSummaryCostRateFromProfile(activeTarget, `Switched active profile to ${activeTarget.name}`);
+      this.notify();
+      return { success: true, message: `สลับโปรไฟล์หลักเป็น "${activeTarget.name}" แล้ว`, profile: activeTarget };
+    } catch (err: any) {
+      return { success: false, message: `ไม่สามารถสลับโปรไฟล์ได้: ${err.message}` };
+    }
+  }
+
+  public deleteTrueCostProfile(id: string): { success: boolean; message: string } {
+    try {
+      const list = this.getTrueCostProfiles();
+      if (list.length <= 1) {
+        return { success: false, message: 'ต้องมีโปรไฟล์ต้นทุนอย่างน้อย 1 โปรไฟล์' };
+      }
+      const target = list.find(p => p.id === id);
+      if (!target) return { success: false, message: 'ไม่พบโปรไฟล์ที่ต้องการลบ' };
+      if (id === this.getActiveTrueCostProfileId()) {
+        return { success: false, message: 'ไม่สามารถลบโปรไฟล์ที่กำลังใช้งานอยู่ได้ กรุณาสลับไปโปรไฟล์อื่นก่อน' };
+      }
+      const next = list.filter(p => p.id !== id);
+      safeStorage.setItem(STORAGE_KEYS.TRUE_COST_PROFILES, JSON.stringify(next));
+      this.notify();
+      return { success: true, message: `ลบโปรไฟล์ "${target.name}" แล้ว` };
+    } catch (err: any) {
+      return { success: false, message: `ลบโปรไฟล์ไม่สำเร็จ: ${err.message}` };
     }
   }
 
